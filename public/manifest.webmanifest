@@ -1,0 +1,12 @@
+{
+  "name": "Entre Canchas · Club Los Domos",
+  "short_name": "Entre Canchas",
+  "description": "Reserva canchas, suma puntos y canjea premios en tu club.",
+  "lang": "es-CL",
+  "start_url": "/inicio/",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#F5FBF9",
+  "theme_color": "#1A2B56",
+  "icons": [{ "src": "/icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" }]
+}

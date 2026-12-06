@@ -1,0 +1,91 @@
+---
+import AppLayout from '../layouts/AppLayout.astro';
+---
+<AppLayout title="Canjes" active="canjes">
+  <div class="space-y-5">
+    <div class="flex items-start justify-between gap-3">
+      <div>
+        <h1 class="text-xl font-extrabold tracking-tight">Canjear premios</h1>
+        <p class="mt-1 text-sm muted">Muestra el código en recepción para retirar tu premio.</p>
+      </div>
+      <span data-bind="points" class="shrink-0 rounded-full bg-sun px-3 py-1 text-sm font-extrabold tnum">0 pts</span>
+    </div>
+    <ul id="rewards" class="space-y-2.5"></ul>
+    <section id="vouchers-box" class="hidden" aria-labelledby="v-h">
+      <h2 id="v-h" class="mb-2 text-sm font-extrabold text-pitch">Tus cupones</h2>
+      <ul id="vouchers" class="space-y-2"></ul>
+    </section>
+  </div>
+</AppLayout>
+
+<script>
+  import { getState, redeem, stockOf, voucherExpired, type Voucher } from '../lib/store';
+  import { $, boot, esc, openSheet, qrSheet, toast, onAction } from '../lib/ui';
+  import { icon } from '../lib/icons';
+  import { REWARDS, fmtDateShort, fmtPts, clp, ptsToClp } from '../lib/rules';
+
+  const ICON: Record<string, string> = { discount: 'tag', drink: 'drink', balls: 'ball', class: 'cap' };
+
+  function render() {
+    const s = getState();
+    $('#rewards')!.innerHTML = REWARDS.map((r) => {
+      const stock = stockOf(r, s);
+      const out = stock !== null && stock <= 0;
+      const can = s.points >= r.cost;
+      const missing = r.cost - s.points;
+      let btn: string;
+      if (out) btn = `<button type="button" data-action="redeem" data-id="${r.id}" data-sub="1" class="btn-ghost min-h-11 px-3 text-xs">Canjear descuento equivalente</button>`;
+      else if (can) btn = `<button type="button" data-action="redeem" data-id="${r.id}" class="btn-pitch min-h-11 px-4">Canjear</button>`;
+      else btn = `<span class="text-right text-xs font-bold text-navy/70 tnum">Te faltan<br>${fmtPts(missing)} pts</span>`;
+      return `<li class="card flex items-center gap-3">
+        <span class="grid size-11 shrink-0 place-items-center rounded-xl ${can && !out ? 'bg-sun' : 'bg-shell'}">${icon(ICON[r.kind], 'size-5')}</span>
+        <div class="min-w-0 flex-1">
+          <p class="text-sm font-extrabold leading-snug">${esc(r.name)}</p>
+          <p class="text-xs muted">${esc(r.desc)}</p>
+          <p class="mt-1 text-xs font-extrabold text-pitch tnum">${fmtPts(r.cost)} pts (${clp(ptsToClp(r.cost))})${stock !== null ? ` · <span class="${stock <= 3 ? 'text-clay' : 'muted'}">${out ? 'Sin stock' : `Quedan ${stock}`}</span>` : ''}</p>
+        </div>${btn}</li>`;
+    }).join('');
+
+    const list = s.vouchers;
+    $('#vouchers-box')!.classList.toggle('hidden', !list.length);
+    $('#vouchers')!.innerHTML = list.map((v) => {
+      const exp = v.status === 'activo' && voucherExpired(v);
+      const st = exp ? ['Vencido', 'bg-slate-200 text-navy/70'] : v.status === 'activo' ? ['Activo', 'bg-pitch text-white'] : v.status === 'aplicado' ? ['En una reserva', 'bg-sun text-navy'] : ['Entregado', 'bg-slate-200 text-navy/70'];
+      return `<li><button type="button" data-action="voucher" data-id="${v.id}" class="on-dark flex w-full items-center justify-between gap-3 rounded-xl bg-navy p-3 text-left text-mist ${v.status !== 'activo' || exp ? 'opacity-70' : ''}">
+        <span class="min-w-0"><span class="block truncate text-sm font-bold text-sun">${esc(v.name)}</span><span class="block text-xs text-mist/80 tnum">Código ${esc(v.code)} · vence ${esc(fmtDateShort(v.expiresAt))}</span></span>
+        <span class="flex shrink-0 items-center gap-2"><span class="badge ${st[1]}">${st[0]}</span>${icon('qr', 'size-5 text-sun')}</span></button></li>`;
+    }).join('');
+  }
+
+  boot({ render });
+
+  function showVoucher(v: Voucher) {
+    qrSheet(v.name, v.code, `Vence el ${fmtDateShort(v.expiresAt)}. Recepción lee este QR y te entrega el premio.`, `EC|V|${v.code}`);
+  }
+
+  onAction(document, (a, el) => {
+    const s = getState();
+    if (a === 'voucher') { const v = s.vouchers.find((x) => x.id === el.dataset.id); if (v) showVoucher(v); return; }
+    if (a !== 'redeem') return;
+    let r = REWARDS.find((x) => x.id === Number(el.dataset.id))!;
+    const sub = !!el.dataset.sub;
+    if (sub) r = REWARDS[0];
+    const can = s.points >= r.cost;
+    openSheet(sub ? 'Sin stock: te ofrecemos un descuento' : 'Confirmar canje', `
+      <div class="space-y-4">
+        ${sub ? `<p class="rounded-xl bg-sun/40 px-3 py-2.5 text-sm font-semibold">Este premio se agotó. Puedes canjear el mismo valor en puntos por un descuento en cancha valle.</p>` : ''}
+        <div class="card"><p class="text-base font-extrabold">${esc(r.name)}</p><p class="mt-1 text-sm muted">${esc(r.desc)}</p></div>
+        <dl class="space-y-1.5 text-sm tnum"><div class="flex justify-between"><dt>Costo</dt><dd class="font-extrabold">${fmtPts(r.cost)} pts</dd></div>
+          <div class="flex justify-between"><dt>Tu saldo después</dt><dd class="font-extrabold">${fmtPts(s.points - r.cost)} pts</dd></div></dl>
+        <button id="ok" type="button" class="btn-pitch w-full py-3.5" ${can ? '' : 'disabled'}>Canjear por ${fmtPts(r.cost)} pts</button>
+      </div>`, (root, close) => {
+      root.querySelector('#ok')!.addEventListener('click', () => {
+        const res = redeem(Number(el.dataset.id), { substitute: sub });
+        close();
+        if (!res.ok) { toast(res.msg, 'error'); return; }
+        toast(res.msg);
+        showVoucher(res.data!);
+      });
+    });
+  });
+</script>

@@ -1,0 +1,468 @@
+import {
+  BALLS_PER_BONUS, BASE, CANCEL_LIMIT_HOURS, COMMISSION, DEFAULT_RULES, LEVELS, MAX_BALLS_PER_DAY,
+  RECURRENCE_TARGET, REWARDS, VOUCHER_DAYS, baseBusy, clp, courtName, dateKey, fmtDateShort, monthKey,
+  parseDate, slotKey, slotsFor, isWeekend, TARIFF,
+  type Reward, type Rules, type Sport, type Tier,
+} from './rules';
+
+// ---------- Tipos ----------
+export interface Profile { name: string; sport: Sport; createdAt: string; consentAt: string }
+export type BookingStatus = 'pendiente' | 'validada' | 'cancelada';
+export interface Booking {
+  id: string; code: string; date: string; start: string; end: string; sport: Sport; court: string;
+  tier: Tier; price: number; discount: number; voucherId?: string; pts: number;
+  status: BookingStatus; createdAt: string; validatedAt?: string;
+}
+export type VoucherStatus = 'activo' | 'canjeado' | 'aplicado';
+export interface Voucher {
+  id: string; code: string; rewardId: number; name: string; cost: number;
+  createdAt: string; expiresAt: string; status: VoucherStatus;
+}
+export interface Entry { id: string; at: string; title: string; desc: string; pts: number; kind: 'gain' | 'spend' | 'pending' | 'info'; ref?: string }
+export interface ClubLog { at: string; text: string }
+export interface State {
+  v: 1;
+  uid: string;
+  profile: Profile | null;
+  session: boolean; // sesión de jugador abierta (los datos persisten al cerrarla)
+  points: number;
+  lifetime: number;
+  bookings: Booking[];
+  vouchers: Voucher[];
+  history: Entry[];
+  recycle: { at: string; balls: number }[];
+  bonusMonths: string[];
+  club: {
+    rules: Rules;
+    stock: Record<number, number>;
+    blocks: string[]; // slotKey bloqueados por reserva presencial/telefónica
+    log: ClubLog[];
+    ballsBase: number;
+  };
+}
+
+export interface Result<T = undefined> { ok: boolean; msg: string; data?: T }
+const ok = <T,>(msg: string, data?: T): Result<T> => ({ ok: true, msg, data });
+const fail = <T = undefined,>(msg: string): Result<T> => ({ ok: false, msg });
+
+// ---------- Persistencia (localStorage + cookies, con respaldo en memoria) ----------
+const KEY = 'entrecanchas:v1';
+const isBrowser = typeof window !== 'undefined';
+let memory: string | null = null;
+
+function freshState(): State {
+  const stock: Record<number, number> = {};
+  REWARDS.forEach((r) => { if (r.stock !== null) stock[r.id] = r.stock; });
+  return {
+    v: 1, uid: uid('U'), profile: null, session: false, points: 0, lifetime: 0, bookings: [], vouchers: [], history: [],
+    recycle: [], bonusMonths: [],
+    club: { rules: { ...DEFAULT_RULES }, stock, blocks: [], log: [], ballsBase: BASE.balls },
+  };
+}
+
+function uid(prefix: string): string {
+  const bytes = new Uint8Array(6);
+  (isBrowser ? crypto : globalThis.crypto).getRandomValues(bytes);
+  return prefix + Array.from(bytes, (b) => b.toString(36).padStart(2, '0')).join('').slice(0, 8);
+}
+const rand = (min: number, max: number) => {
+  const a = new Uint32Array(1);
+  crypto.getRandomValues(a);
+  return min + (a[0] % (max - min + 1));
+};
+
+export function setCookie(name: string, value: string, days?: number) {
+  if (!isBrowser) return;
+  const secure = location.protocol === 'https:' ? '; Secure' : '';
+  const exp = days ? `; Max-Age=${days * 86400}` : '';
+  document.cookie = `${name}=${encodeURIComponent(value)}${exp}; Path=/; SameSite=Lax${secure}`;
+}
+export function getCookie(name: string): string | null {
+  if (!isBrowser) return null;
+  const m = document.cookie.match(new RegExp('(?:^|; )' + name + '=([^;]*)'));
+  return m ? decodeURIComponent(m[1]) : null;
+}
+export const deleteCookie = (name: string) => { if (isBrowser) document.cookie = `${name}=; Max-Age=0; Path=/; SameSite=Lax`; };
+
+function readRaw(): string | null {
+  try { return localStorage.getItem(KEY); } catch { return memory; }
+}
+function writeRaw(s: string) {
+  memory = s;
+  try { localStorage.setItem(KEY, s); } catch { /* almacenamiento bloqueado: queda en memoria */ }
+}
+
+function load(): State {
+  const raw = readRaw();
+  if (!raw) return freshState();
+  try {
+    const parsed = JSON.parse(raw) as Partial<State>;
+    if (parsed.v !== 1) return freshState();
+    const base = freshState();
+    return { ...base, ...parsed, club: { ...base.club, ...parsed.club, rules: { ...base.club.rules, ...parsed.club?.rules } } } as State;
+  } catch {
+    return freshState();
+  }
+}
+
+let state: State | null = null;
+const listeners = new Set<() => void>();
+
+export function getState(): State {
+  if (!state) state = load();
+  return state;
+}
+function commit() {
+  const s = getState();
+  writeRaw(JSON.stringify(s));
+  // Cookie de sesión/consentimiento: permite saber (también en el servidor) que hay una cuenta activa.
+  if (s.profile && s.session) { setCookie('ec_session', s.uid, 365); setCookie('ec_consent', '1', 365); }
+  else if (!s.session) deleteCookie('ec_session');
+  listeners.forEach((fn) => fn());
+}
+export function subscribe(fn: () => void) { listeners.add(fn); return () => listeners.delete(fn); }
+if (isBrowser) {
+  window.addEventListener('storage', (e) => {
+    if (e.key === KEY) { state = load(); listeners.forEach((fn) => fn()); }
+  });
+}
+
+// ---------- Utilidades de dominio ----------
+const nowIso = () => new Date().toISOString();
+function addEntry(e: Omit<Entry, 'id' | 'at'>) {
+  getState().history.unshift({ id: uid('H'), at: nowIso(), ...e });
+}
+function credit(pts: number) { const s = getState(); s.points += pts; s.lifetime += pts; }
+export const bookingStart = (b: Pick<Booking, 'date' | 'start'>) => parseDate(b.date, b.start);
+
+export function levelInfo(lifetime: number) {
+  let idx = 0;
+  LEVELS.forEach((l, i) => { if (lifetime >= l.min) idx = i; });
+  const cur = LEVELS[idx];
+  const next = LEVELS[idx + 1];
+  return {
+    name: cur.name,
+    next: next?.name ?? null,
+    progress: next ? ((lifetime - cur.min) / (next.min - cur.min)) * 100 : 100,
+    missing: next ? next.min - lifetime : 0,
+  };
+}
+
+export function monthlyMatches(s = getState(), month = monthKey(new Date())): number {
+  return s.bookings.filter((b) => b.status === 'validada' && monthKey(b.date) === month).length;
+}
+export function pointsFor(tier: Tier, rules = getState().club.rules): number {
+  return tier === 'valle' ? (rules.boostActive ? rules.valleBoost : rules.valle) : rules.punta;
+}
+
+// ---------- Disponibilidad ----------
+export function activeBookings(s = getState()) { return s.bookings.filter((b) => b.status !== 'cancelada'); }
+export function isCourtFree(date: string, start: string, courtId: string, tier: Tier, s = getState()): boolean {
+  const k = slotKey(date, start, courtId);
+  if (s.club.blocks.includes(k)) return false;
+  if (activeBookings(s).some((b) => slotKey(b.date, b.start, b.court) === k)) return false;
+  return !baseBusy(date, start, courtId, tier);
+}
+export function isSlotPast(date: string, start: string): boolean {
+  return parseDate(date, start).getTime() < Date.now();
+}
+
+// ---------- Acciones ----------
+export function register(name: string, sport: Sport): Result {
+  const s = getState();
+  const clean = name.trim().replace(/\s+/g, ' ').slice(0, 40);
+  if (clean.length < 2) return fail('Escribe tu nombre (mínimo 2 letras).');
+  if (s.profile) { s.profile.name = clean; s.profile.sport = sport; commit(); return ok('Perfil actualizado.'); }
+  const t = nowIso();
+  s.profile = { name: clean, sport, createdAt: t, consentAt: t };
+  s.session = true;
+  const w = s.club.rules.bienvenida;
+  credit(w);
+  addEntry({ title: 'Bono de bienvenida', desc: 'Registro en Entre Canchas', pts: w, kind: 'gain' });
+  commit();
+  return ok(`¡Bienvenido, ${clean}! Sumaste ${w} puntos.`);
+}
+
+/** Abre la sesión del jugador guardado en este navegador. */
+export function login(): Result {
+  const s = getState();
+  if (!s.profile) return fail('No hay una cuenta en este navegador.');
+  s.session = true; commit();
+  return ok('Sesión iniciada.');
+}
+/** Cierra la sesión sin borrar los datos del jugador. */
+export function logout() {
+  getState().session = false; commit();
+}
+
+export function updateProfile(name: string, sport: Sport): Result {
+  const s = getState();
+  const clean = name.trim().replace(/\s+/g, ' ').slice(0, 40);
+  if (!s.profile) return fail('Primero crea tu cuenta.');
+  if (clean.length < 2) return fail('Escribe tu nombre (mínimo 2 letras).');
+  s.profile.name = clean; s.profile.sport = sport; commit();
+  return ok('Perfil actualizado.');
+}
+
+export interface BookInput { date: string; start: string; sport: Sport; court: string; voucherId?: string }
+export function book(inp: BookInput): Result<Booking> {
+  const s = getState();
+  if (!s.profile) return fail('Crea tu cuenta para reservar.');
+  const slot = slotsFor(inp.date).find((x) => x.start === inp.start);
+  if (!slot) return fail('Ese horario no existe.');
+  if (isSlotPast(inp.date, inp.start)) return fail('Ese horario ya pasó. Elige otro.');
+  if (!isCourtFree(inp.date, inp.start, inp.court, slot.tier, s)) return fail('Esa cancha acaba de ocuparse. Elige otra.');
+  // Evita doble agendamiento del mismo jugador en el mismo bloque.
+  if (activeBookings(s).some((b) => b.date === inp.date && b.start === inp.start)) {
+    return fail('Ya tienes una reserva en ese horario.');
+  }
+  let price = TARIFF[slot.tier];
+  let discount = 0;
+  let voucher: Voucher | undefined;
+  if (inp.voucherId) {
+    voucher = s.vouchers.find((v) => v.id === inp.voucherId && v.status === 'activo');
+    if (!voucher) return fail('Ese cupón ya no está disponible.');
+    if (voucher.rewardId !== 1) return fail('Ese cupón no se aplica a reservas.');
+    if (slot.tier !== 'valle' || isWeekend(inp.date)) return fail('El descuento solo vale en horario valle (lun–vie, 09:00–16:00).');
+    if (parseDate(voucher.expiresAt.slice(0, 10)).getTime() + 86400000 < Date.now()) return fail('Ese cupón está vencido.');
+    discount = 2500;
+    price -= discount;
+    voucher.status = 'aplicado';
+  }
+  const pts = pointsFor(slot.tier, s.club.rules);
+  const b: Booking = {
+    id: uid('B'), code: `LD-${rand(1000, 9999)}`, date: inp.date, start: inp.start, end: slot.end, sport: inp.sport,
+    court: inp.court, tier: slot.tier, price, discount, voucherId: voucher?.id, pts, status: 'pendiente', createdAt: nowIso(),
+  };
+  s.bookings.unshift(b);
+  addEntry({
+    title: `Reserva ${courtName(b.court)}`,
+    desc: `${fmtDateShort(b.date)}, ${b.start}–${b.end} h. Los puntos se acreditan al validar el QR en recepción.`,
+    pts, kind: 'pending', ref: b.id,
+  });
+  commit();
+  return ok(`Reserva confirmada: ${courtName(b.court)}, ${fmtDateShort(b.date)} ${b.start} h.`, b);
+}
+
+export function canCancel(b: Booking): boolean {
+  return b.status === 'pendiente' && bookingStart(b).getTime() - Date.now() > CANCEL_LIMIT_HOURS * 3600000;
+}
+export function cancelBooking(id: string): Result {
+  const s = getState();
+  const b = s.bookings.find((x) => x.id === id);
+  if (!b || b.status !== 'pendiente') return fail('Esta reserva no se puede cancelar.');
+  if (!canCancel(b)) return fail(`Solo puedes cancelar hasta ${CANCEL_LIMIT_HOURS} horas antes del partido.`);
+  b.status = 'cancelada';
+  if (b.voucherId) { const v = s.vouchers.find((x) => x.id === b.voucherId); if (v && v.status === 'aplicado') v.status = 'activo'; }
+  // Quita el registro "pendiente" de esa reserva.
+  s.history = s.history.filter((h) => !(h.kind === 'pending' && h.ref === b.id));
+  addEntry({ title: 'Reserva cancelada', desc: `${courtName(b.court)}, ${fmtDateShort(b.date)} ${b.start} h${b.voucherId ? '. Tu cupón vuelve a estar activo.' : ''}`, pts: 0, kind: 'info' });
+  commit();
+  return ok('Reserva cancelada.');
+}
+
+/** Recepción valida la asistencia: acredita puntos y, si corresponde, el bono de recurrencia. */
+export function validateBooking(codeOrId: string): Result<{ pts: number; bonus: number }> {
+  const s = getState();
+  const code = codeOrId.trim().toUpperCase();
+  const b = s.bookings.find((x) => x.id === codeOrId || x.code === code);
+  if (!b) return fail('No encontramos esa reserva en este dispositivo.') as Result<{ pts: number; bonus: number }>;
+  if (b.status === 'validada') return fail('Esa reserva ya fue validada.') as Result<{ pts: number; bonus: number }>;
+  if (b.status === 'cancelada') return fail('Esa reserva fue cancelada.') as Result<{ pts: number; bonus: number }>;
+  b.status = 'validada';
+  b.validatedAt = nowIso();
+  s.history = s.history.filter((h) => !(h.kind === 'pending' && h.ref === b.id));
+  credit(b.pts);
+  addEntry({
+    title: `${b.tier === 'valle' ? 'Partido en horario valle' : 'Partido en horario punta'}`,
+    desc: `${courtName(b.court)}, ${fmtDateShort(b.date)} ${b.start} h. Asistencia validada (${b.code}).`,
+    pts: b.pts, kind: 'gain',
+  });
+  let bonus = 0;
+  const m = monthKey(b.date);
+  if (monthlyMatches(s, m) >= RECURRENCE_TARGET && !s.bonusMonths.includes(m)) {
+    bonus = s.club.rules.recurrencia;
+    s.bonusMonths.push(m);
+    credit(bonus);
+    addEntry({ title: 'Bono de recurrencia mensual', desc: `Completaste ${RECURRENCE_TARGET} partidos en el mes`, pts: bonus, kind: 'gain' });
+  }
+  commit();
+  return ok(bonus ? `Asistencia validada: +${b.pts} pts y bono mensual +${bonus} pts.` : `Asistencia validada: +${b.pts} pts.`, { pts: b.pts, bonus });
+}
+
+export function stockOf(r: Reward, s = getState()): number | null { return r.stock === null ? null : (s.club.stock[r.id] ?? 0); }
+
+export function redeem(rewardId: number, opts: { substitute?: boolean } = {}): Result<Voucher> {
+  const s = getState();
+  let r = REWARDS.find((x) => x.id === rewardId);
+  if (!r) return fail('Ese premio no existe.');
+  if (!s.profile) return fail('Crea tu cuenta para canjear.');
+  let stock = stockOf(r, s);
+  if (stock !== null && stock <= 0) {
+    // Contingencia C: cupón sustituto equivalente (descuento en cancha valle).
+    if (!opts.substitute) return fail('Sin stock por ahora.');
+    r = REWARDS[0];
+    stock = null;
+  }
+  if (s.points < r.cost) return fail(`Te faltan ${r.cost - s.points} puntos para este canje.`);
+  s.points -= r.cost;
+  if (stock !== null) s.club.stock[r.id] = stock - 1;
+  const t = new Date();
+  const exp = new Date(t.getTime() + VOUCHER_DAYS * 86400000);
+  const v: Voucher = {
+    id: uid('V'), code: `EC-${rand(10000, 99999)}`, rewardId: r.id, name: r.name, cost: r.cost,
+    createdAt: t.toISOString(), expiresAt: dateKey(exp), status: 'activo',
+  };
+  s.vouchers.unshift(v);
+  addEntry({ title: `Canje: ${r.name}`, desc: `Cupón ${v.code}, vence el ${fmtDateShort(v.expiresAt)}`, pts: -r.cost, kind: 'spend' });
+  commit();
+  return ok(`Canje listo. Tu código es ${v.code}.`, v);
+}
+
+export function voucherExpired(v: Voucher) { return parseDate(v.expiresAt).getTime() + 86400000 < Date.now(); }
+
+/** Recepción entrega el premio físico (marca el cupón como canjeado). */
+export function validateVoucher(code: string): Result {
+  const s = getState();
+  const v = s.vouchers.find((x) => x.code === code.trim().toUpperCase());
+  if (!v) return fail('No encontramos ese cupón en este dispositivo.');
+  if (v.status !== 'activo') return fail('Ese cupón ya fue utilizado.');
+  if (voucherExpired(v)) return fail('Ese cupón está vencido.');
+  v.status = 'canjeado';
+  commit();
+  return ok(`Cupón ${v.code} entregado: ${v.name}.`);
+}
+
+export function ballsToday(s = getState()): number {
+  const today = dateKey(new Date());
+  return s.recycle.filter((r) => r.at.startsWith(today) || dateKey(new Date(r.at)) === today).reduce((a, r) => a + r.balls, 0);
+}
+export function recycleBalls(balls: number): Result<number> {
+  const s = getState();
+  if (!s.profile) return fail('Crea tu cuenta para sumar puntos.');
+  if (balls < BALLS_PER_BONUS || balls % BALLS_PER_BONUS !== 0) return fail(`Deposita de a ${BALLS_PER_BONUS} pelotas.`);
+  if (ballsToday(s) + balls > MAX_BALLS_PER_DAY) return fail(`Máximo ${MAX_BALLS_PER_DAY} pelotas por día. Vuelve mañana.`);
+  const pts = (balls / BALLS_PER_BONUS) * s.club.rules.reciclaje;
+  credit(pts);
+  s.recycle.push({ at: nowIso(), balls });
+  addEntry({ title: 'Reciclaje en el punto limpio', desc: `${balls} pelotas depositadas en ${'Los Domos'}`, pts, kind: 'gain' });
+  commit();
+  return ok(`QR validado: +${pts} puntos por ${balls} pelotas.`, pts);
+}
+
+// ---------- Panel del club ----------
+export function setRules(patch: Partial<Rules>): Result {
+  const s = getState();
+  const r = { ...s.club.rules, ...patch };
+  for (const k of ['valle', 'punta', 'recurrencia', 'reciclaje', 'valleBoost'] as const) {
+    if (!Number.isFinite(r[k]) || r[k] < 0 || r[k] > 2000) return fail('Los puntos deben estar entre 0 y 2.000.');
+  }
+  s.club.rules = r;
+  clubLog(patch.boostActive !== undefined ? `Doble Bono Valle ${r.boostActive ? 'activado' : 'desactivado'} (${r.valleBoost} pts)` : 'Reglas de puntos actualizadas');
+  commit();
+  return ok('Reglas guardadas.');
+}
+export function clubLog(text: string) {
+  const s = getState();
+  s.club.log.unshift({ at: nowIso(), text });
+  s.club.log = s.club.log.slice(0, 30);
+}
+export function setStock(id: number, qty: number): Result {
+  const s = getState();
+  s.club.stock[id] = Math.max(0, Math.min(999, qty));
+  const r = REWARDS.find((x) => x.id === id);
+  clubLog(`Stock de "${r?.name}" ajustado a ${s.club.stock[id]}`);
+  commit();
+  return ok('Stock actualizado.');
+}
+export function blockSlot(date: string, start: string, court: string): Result {
+  const s = getState();
+  const slot = slotsFor(date).find((x) => x.start === start);
+  if (!slot) return fail('Ese horario no existe en la fecha elegida.');
+  const k = slotKey(date, start, court);
+  if (activeBookings(s).some((b) => slotKey(b.date, b.start, b.court) === k)) return fail('Esa cancha ya tiene una reserva de la app.');
+  if (s.club.blocks.includes(k)) return fail('Ese bloque ya estaba bloqueado.');
+  s.club.blocks.push(k);
+  clubLog(`Bloqueo por reserva presencial: ${courtName(court)}, ${fmtDateShort(date)} ${start} h`);
+  commit();
+  return ok('Horario bloqueado en la app.');
+}
+export function unblockSlot(k: string) {
+  const s = getState();
+  s.club.blocks = s.club.blocks.filter((x) => x !== k);
+  clubLog('Bloqueo horario liberado');
+  commit();
+}
+
+export interface Kpis {
+  valleOcc: number; valleVsBase: number; digital: number; recurrence: number; redemption: number;
+  balls: number; netIncome: number; bookingsMonth: number; platformIncome: number; margin: number; users: number;
+}
+export function kpis(): Kpis {
+  const s = getState();
+  const mine = s.bookings.filter((b) => b.status === 'validada');
+  const mineValle = mine.filter((b) => b.tier === 'valle').length;
+  const valleOcc = Math.min(100, BASE.valleOccupancyNow + mineValle * 0.4);
+  const bookingsMonth = 80 + mine.length;
+  const digital = ((BASE.digitalShare / 100) * 125 + mine.length) / (125 + mine.length) * 100;
+  const myBalls = s.recycle.reduce((a, r) => a + r.balls, 0);
+  const netIncome = 1619200 + mine.reduce((a, b) => a + (b.price) * (1 - COMMISSION), 0);
+  const platformIncome = bookingsMonth * BASE.avgTariff * COMMISSION + BASE.subscription;
+  const redeemed = s.vouchers.length;
+  const redemption = ((16 + (redeemed > 0 ? 1 : 0)) / (50 + 1)) * 100;
+  return {
+    valleOcc, valleVsBase: ((valleOcc - BASE.valleOccupancy) / BASE.valleOccupancy) * 100, digital,
+    recurrence: 41 + (monthlyMatches(s) >= 2 ? 1 : 0), redemption,
+    balls: s.club.ballsBase + myBalls, netIncome, bookingsMonth, platformIncome,
+    margin: ((platformIncome - BASE.monthlyCost) / platformIncome) * 100, users: 112 + (s.profile ? 1 : 0),
+  };
+}
+
+// ---------- Datos personales (Ley N.° 21.719) ----------
+export function exportCsv(): string {
+  const s = getState();
+  const q = (v: string | number) => `"${String(v).replace(/"/g, '""')}"`;
+  const rows = [['fecha', 'movimiento', 'detalle', 'puntos'].map(q).join(',')];
+  s.history.slice().reverse().forEach((h) => rows.push([new Date(h.at).toLocaleString('es-CL'), h.title, h.desc, h.pts].map(q).join(',')));
+  rows.push('');
+  rows.push(['reserva', 'fecha', 'horario', 'cancha', 'precio', 'estado'].map(q).join(','));
+  s.bookings.forEach((b) => rows.push([b.code, b.date, `${b.start}-${b.end}`, courtName(b.court), clp(b.price), b.status].map(q).join(',')));
+  return '﻿' + rows.join('\n');
+}
+
+export function resetAll() {
+  state = freshState();
+  try { localStorage.removeItem(KEY); } catch { /* noop */ }
+  memory = null;
+  deleteCookie('ec_session'); deleteCookie('ec_consent'); deleteCookie('ec_role');
+  listeners.forEach((fn) => fn());
+}
+
+/** Carga el escenario del mockup original (450 pts, 2 partidos del mes) para explorar la app. */
+export function loadDemo(): Result {
+  const s = getState();
+  if (!s.profile) return fail('Primero crea tu cuenta.');
+  const today = new Date();
+  const mk = (daysAgo: number, start: string, end: string, court: string, tier: Tier, sport: Sport): Booking => {
+    const d = new Date(today.getTime() - daysAgo * 86400000);
+    const price = TARIFF[tier];
+    return { id: uid('B'), code: `LD-${rand(1000, 9999)}`, date: dateKey(d), start, end, sport, court, tier, price, discount: 0,
+      pts: tier === 'valle' ? 250 : 100, status: 'validada', createdAt: d.toISOString(), validatedAt: d.toISOString() };
+  };
+  const a = mk(3, '10:30', '12:00', 'P2', 'valle', 'Pádel');
+  const b = mk(9, '19:30', '21:00', 'P1', 'punta', 'Pádel');
+  const keep = s.bookings.filter((x) => x.status !== 'validada');
+  s.bookings = [...keep, a, b];
+  credit(250 + 100 + 50);
+  s.recycle.push({ at: new Date(today.getTime() - 5 * 86400000).toISOString(), balls: 3 });
+  addEntry({ title: 'Partido en horario valle', desc: `Pádel 2, ${fmtDateShort(a.date)} 10:30 h. Asistencia validada (${a.code}).`, pts: 250, kind: 'gain' });
+  addEntry({ title: 'Reciclaje en el punto limpio', desc: '3 pelotas depositadas en Los Domos', pts: 50, kind: 'gain' });
+  addEntry({ title: 'Partido en horario punta', desc: `Pádel 1, ${fmtDateShort(b.date)} 19:30 h. Asistencia validada (${b.code}).`, pts: 100, kind: 'gain' });
+  commit();
+  return ok('Cargamos datos de ejemplo: ya tienes partidos y puntos para explorar.');
+}
+
+export function addMemberRole(role: 'club' | null) {
+  if (role) setCookie('ec_role', role); else deleteCookie('ec_role');
+}
+export const isClubSession = () => getCookie('ec_role') === 'club';

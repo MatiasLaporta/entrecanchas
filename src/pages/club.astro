@@ -1,0 +1,263 @@
+---
+import AppLayout from '../layouts/AppLayout.astro';
+import Logo from '../components/Logo.astro';
+import { icon } from '../lib/icons';
+---
+<AppLayout title="Panel del club" chrome={false} wide>
+  <header class="on-dark court-lines bg-navy px-5 pb-5 pt-[max(1.25rem,env(safe-area-inset-top))] text-mist">
+    <div class="flex items-center justify-between gap-3">
+      <div class="flex items-center gap-3">
+        <Logo class="size-10" />
+        <div>
+          <p class="text-xs font-semibold text-sun">Panel comercial B2B</p>
+          <h1 class="text-lg font-extrabold leading-tight">Club Los Domos</h1>
+        </div>
+      </div>
+      <div class="flex items-center gap-2">
+        <a href="/" class="inline-flex min-h-11 items-center gap-1 rounded-lg px-2 text-sm font-bold"><span class="rotate-180" set:html={icon('chevron', 'size-4')} /> Inicio</a>
+        <button id="logout" type="button" class="btn-sun hidden !min-h-11 px-3 text-xs"><span set:html={icon('logout', 'size-4')} /> Salir</button>
+      </div>
+    </div>
+  </header>
+
+  <!-- Acceso con PIN -->
+  <section id="gate" class="hidden px-5 pb-10 pt-8 lg:mx-auto lg:w-full lg:max-w-md">
+    <div class="card space-y-4">
+      <span class="grid size-12 place-items-center rounded-xl bg-sun" set:html={icon('lock', 'size-6')} />
+      <div>
+        <h2 class="text-lg font-extrabold">Ingresa con el PIN del club</h2>
+        <p class="mt-1 text-sm muted">El panel muestra la ocupación, valida asistencias y permite ajustar reglas. PIN de demostración: <strong class="tnum">1234</strong>.</p>
+      </div>
+      <form id="pin-form" class="space-y-3" novalidate>
+        <div>
+          <label for="pin" class="label">PIN</label>
+          <input id="pin" class="field tracking-[.4em] tnum" type="password" inputmode="numeric" autocomplete="off" maxlength="4" />
+          <p id="pin-err" class="mt-1.5 hidden text-sm font-semibold text-red-700" role="alert">PIN incorrecto. Prueba con 1234.</p>
+        </div>
+        <button class="btn-navy w-full" type="submit">Entrar al panel</button>
+        <a href="/" class="btn-ghost w-full">Volver y entrar como jugador</a>
+      </form>
+    </div>
+  </section>
+
+  <!-- Panel -->
+  <div id="dash" class="hidden px-5 pb-24 pt-5 lg:px-8">
+    <div class="mb-4 grid grid-cols-4 gap-1 rounded-xl bg-shell p-1" role="tablist" aria-label="Secciones del panel" id="tabs">
+      <button type="button" role="tab" data-tab="resumen" class="min-h-10 rounded-lg text-xs font-bold aria-selected:bg-navy aria-selected:text-mist">Resumen</button>
+      <button type="button" role="tab" data-tab="recepcion" class="min-h-10 rounded-lg text-xs font-bold aria-selected:bg-navy aria-selected:text-mist">Recepción</button>
+      <button type="button" role="tab" data-tab="reglas" class="min-h-10 rounded-lg text-xs font-bold aria-selected:bg-navy aria-selected:text-mist">Reglas</button>
+      <button type="button" role="tab" data-tab="operacion" class="min-h-10 rounded-lg text-xs font-bold aria-selected:bg-navy aria-selected:text-mist">Operación</button>
+    </div>
+    <div id="panel" role="tabpanel" class="space-y-4 lg:grid lg:grid-cols-2 lg:items-start lg:gap-4 lg:space-y-0"></div>
+  </div>
+</AppLayout>
+
+<script>
+  import {
+    getState, kpis, setRules, setStock, blockSlot, unblockSlot, validateBooking, validateVoucher, bookingStart,
+    addMemberRole, isClubSession, stockOf, setCookie,
+  } from '../lib/store';
+  import { $, $$, boot, esc, toast, onAction } from '../lib/ui';
+  import { icon } from '../lib/icons';
+  import {
+    ALL_COURTS, BASE, REWARDS, clp, courtName, dateKey, fmtDateShort, fmtPts, slotsFor, slotKey, parseDate, COMMISSION,
+  } from '../lib/rules';
+
+  type Tab = 'resumen' | 'recepcion' | 'reglas' | 'operacion';
+  let tab: Tab = 'resumen';
+  let blockDate = dateKey(new Date());
+
+  const pct = (n: number, d = 1) => n.toLocaleString('es-CL', { minimumFractionDigits: d, maximumFractionDigits: d }) + ' %';
+
+  function kpiCard(label: string, value: string, note: string, good: boolean | null) {
+    const c = good === null ? 'text-mist/80' : good ? 'text-emerald-300' : 'text-sun';
+    return `<div class="rounded-xl bg-navy-deep p-3"><p class="text-xs text-mist/80">${esc(label)}</p><p class="mt-0.5 text-xl font-extrabold text-sun tnum">${value}</p><p class="mt-0.5 text-[11px] font-semibold ${c}">${note}</p></div>`;
+  }
+
+  function chart(current: number) {
+    const data = [28.0, 28.9, 30.2, 31.4, 32.1, 32.9, 33.2, current];
+    const W = 340, H = 150, pl = 28, pb = 22, top = 8, max = 40, min = 24;
+    const bw = (W - pl) / data.length;
+    const y = (v: number) => top + (H - top - pb) * (1 - (v - min) / (max - min));
+    const bars = data.map((v, i) => {
+      const x = pl + i * bw + bw * 0.18, w = bw * 0.64, last = i === data.length - 1;
+      return `<rect x="${x}" y="${y(v)}" width="${w}" height="${H - pb - y(v)}" rx="3" fill="${last ? '#F3CD74' : '#2E7D32'}"/><text x="${x + w / 2}" y="${H - 6}" text-anchor="middle" font-size="10" fill="#1A2B56">S${i + 1}</text><text x="${x + w / 2}" y="${y(v) - 4}" text-anchor="middle" font-size="9.5" font-weight="700" fill="#1A2B56">${v.toFixed(1)}</text>`;
+    }).join('');
+    const line = (v: number, label: string, dash: string) => `<line x1="${pl}" x2="${W}" y1="${y(v)}" y2="${y(v)}" stroke="#1A2B56" stroke-width="1.2" stroke-dasharray="${dash}"/><text x="${pl - 3}" y="${y(v) + 3}" text-anchor="end" font-size="9" fill="#1A2B56">${label}</text>`;
+    return `<svg viewBox="0 0 ${W} ${H}" class="w-full" role="img" aria-label="Ocupación valle por semana, de 28 % a ${current.toFixed(1)} %. Línea base 28 %, meta 32,2 %.">${line(28, '28', '4 3')}${line(32.2, '32', '1 3')}${bars}</svg>`;
+  }
+
+  function resumen() {
+    const k = kpis();
+    const s = getState();
+    const progress = Math.min(100, (k.bookingsMonth / BASE.breakEvenBookings) * 100);
+    return `
+      <section class="on-dark rounded-2xl bg-navy p-4 text-mist lg:col-span-2" aria-labelledby="kpi-h">
+        <h2 id="kpi-h" class="text-base font-extrabold">Tablero de control del piloto</h2>
+        <p class="text-xs text-mist/80">Cifras simuladas del club más lo que hagas en esta app.</p>
+        <div class="mt-3 grid grid-cols-2 gap-2.5 lg:grid-cols-4">
+          ${kpiCard('Ocupación horario valle', pct(k.valleOcc), `${k.valleVsBase >= 0 ? '+' : ''}${pct(k.valleVsBase)} vs base (28 %). Meta ≥ +15 %`, k.valleVsBase >= 15)}
+          ${kpiCard('Reservas digitales', pct(k.digital), 'Meta ≥ 70 %', k.digital >= 70)}
+          ${kpiCard('Pelotas recicladas', `${fmtPts(k.balls)} un.`, `Meta ${BASE.ballsGoal} al mes`, k.balls >= BASE.ballsGoal)}
+          ${kpiCard('Ingreso neto del club', clp(k.netIncome), `${k.bookingsMonth} reservas del mes`, null)}
+          ${kpiCard('Usuarios registrados', String(k.users), `Meta ${BASE.usersGoal} en 3 meses`, k.users >= BASE.usersGoal)}
+          ${kpiCard('Recurrencia mensual', pct(k.recurrence, 0), 'Jugadores con 2 o más partidos', null)}
+          ${kpiCard('Canje de premios', pct(k.redemption, 0), 'Meta ≥ 30 %', k.redemption >= 30)}
+          ${kpiCard('Margen de plataforma', pct(k.margin), `Ingreso ${clp(k.platformIncome)}`, k.margin >= 0)}
+        </div>
+      </section>
+      <section class="card" aria-labelledby="occ-h">
+        <h2 id="occ-h" class="text-sm font-extrabold">Ocupación de horario valle por semana</h2>
+        <p class="mb-2 text-xs muted">Verde: semanas anteriores. Amarillo: semana actual. Línea punteada: base de 28 %.</p>
+        ${chart(k.valleOcc)}
+      </section>
+      <section class="card" aria-labelledby="be-h">
+        <h2 id="be-h" class="text-sm font-extrabold">Punto de equilibrio de la plataforma</h2>
+        <p class="mt-1 text-sm muted tnum">${k.bookingsMonth} de ${BASE.breakEvenBookings} reservas al mes para cubrir ${clp(BASE.monthlyCost)} de costos.</p>
+        <div class="mt-2 h-2.5 overflow-hidden rounded-full bg-shell" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${Math.round(progress)}" aria-label="Avance al punto de equilibrio"><div class="h-full rounded-full bg-pitch" style="width:${progress}%"></div></div>
+        <p class="mt-2 text-xs muted">Comisión de ${Math.round(COMMISSION * 100)} % por reserva más ${clp(BASE.subscription)} de suscripción mensual.</p>
+      </section>`;
+  }
+
+  function pending() {
+    const s = getState();
+    const bs = s.bookings.filter((b) => b.status === 'pendiente').sort((a, b) => bookingStart(a).getTime() - bookingStart(b).getTime());
+    const vs = s.vouchers.filter((v) => v.status === 'activo');
+    const rows = [
+      ...bs.map((b) => `<li class="flex items-center justify-between gap-2 rounded-xl border border-line bg-white p-3"><div class="min-w-0"><p class="text-sm font-bold">${esc(b.code)} · ${esc(courtName(b.court))}</p><p class="text-xs muted tnum">${esc(fmtDateShort(b.date))}, ${b.start} h · ${fmtPts(b.pts)} pts</p></div><button class="btn-pitch min-h-11 px-3 text-xs" data-action="val" data-code="${esc(b.code)}">Validar</button></li>`),
+      ...vs.map((v) => `<li class="flex items-center justify-between gap-2 rounded-xl border border-line bg-white p-3"><div class="min-w-0"><p class="truncate text-sm font-bold">${esc(v.code)} · ${esc(v.name)}</p><p class="text-xs muted">Premio por entregar</p></div><button class="btn-navy min-h-11 px-3 text-xs" data-action="val" data-code="${esc(v.code)}">Entregar</button></li>`),
+    ];
+    return rows.length ? rows.join('') : `<li class="card text-center text-sm muted">No hay reservas ni cupones por validar. Reserva una cancha o canjea un premio desde la app del jugador.</li>`;
+  }
+
+  function recepcion() {
+    return `
+      <section class="card space-y-3" aria-labelledby="qr-h">
+        <h2 id="qr-h" class="text-sm font-extrabold">Validar en recepción</h2>
+        <p class="text-sm muted">Escribe el código del QR del jugador (reserva <strong>LD-0000</strong> o cupón <strong>EC-00000</strong>). Validar una reserva acredita los puntos; validar un cupón entrega el premio.</p>
+        <form id="val-form" class="flex gap-2" novalidate>
+          <label for="val-code" class="sr-only">Código del jugador</label>
+          <input id="val-code" class="field uppercase" placeholder="LD-1234" autocomplete="off" />
+          <button type="submit" class="btn-pitch shrink-0">Validar</button>
+        </form>
+        <p class="rounded-lg bg-sun/35 px-3 py-2 text-xs font-semibold">Plan B sin conexión: anota el código en la planilla de turno. Se acredita después, en un máximo de 12 horas.</p>
+      </section>
+      <section aria-labelledby="pend-h"><h2 id="pend-h" class="mb-2 text-sm font-extrabold">Pendientes de validar en este dispositivo</h2><ul class="space-y-2">${pending()}</ul></section>`;
+  }
+
+  function reglas() {
+    const r = getState().club.rules;
+    const num = (id: string, label: string, v: number) => `<div><label for="${id}" class="label">${label}</label><input id="${id}" class="field tnum" type="number" inputmode="numeric" min="0" max="2000" step="10" value="${v}"></div>`;
+    return `
+      <section class="card space-y-3" aria-labelledby="boost-h">
+        <div class="flex items-start justify-between gap-3">
+          <div><h2 id="boost-h" class="text-sm font-extrabold">Doble Bono Valle</h2><p class="mt-1 text-sm muted">Sube los puntos del horario valle (${fmtPts(r.valleBoost)} pts en vez de ${fmtPts(r.valle)}) cuando la ocupación diurna crece menos de 5 %. Dura 10 días.</p></div>
+          <button type="button" id="boost" role="switch" aria-checked="${r.boostActive}" aria-label="Doble Bono Valle" class="relative mt-1 h-7 w-12 shrink-0 rounded-full transition ${r.boostActive ? 'bg-pitch' : 'bg-slate-300'}"><span class="absolute top-0.5 size-6 rounded-full bg-white shadow transition-all ${r.boostActive ? 'left-[22px]' : 'left-0.5'}"></span></button>
+        </div>
+      </section>
+      <form id="rules-form" class="card space-y-3" novalidate>
+        <h2 class="text-sm font-extrabold">Puntos por regla</h2>
+        <div class="grid grid-cols-2 gap-3">${num('r-valle', 'Horario valle', r.valle)}${num('r-punta', 'Horario punta', r.punta)}${num('r-rec', 'Recurrencia', r.recurrencia)}${num('r-eco', 'Reciclaje (por 3 pelotas)', r.reciclaje)}${num('r-boost', 'Doble Bono Valle', r.valleBoost)}</div>
+        <p class="text-xs muted">1 punto = $10. Un premio nunca debe costar más que el margen de la reserva: con valle a ${fmtPts(r.valle)} pts, el club entrega ${clp(r.valle * 10)} sobre una tarifa de $18.000.</p>
+        <button type="submit" class="btn-navy w-full">Guardar reglas</button>
+      </form>`;
+  }
+
+  function operacion() {
+    const s = getState();
+    const slots = slotsFor(blockDate);
+    const dates = Array.from({ length: 14 }, (_, i) => dateKey(new Date(Date.now() + i * 86400000)));
+    const blocks = s.club.blocks.map((k) => { const [d, st, c] = k.split('|'); return { k, d, st, c }; });
+    return `
+      <section class="card space-y-3" aria-labelledby="stock-h">
+        <h2 id="stock-h" class="text-sm font-extrabold">Stock de premios físicos</h2>
+        <ul class="space-y-2">${REWARDS.filter((r) => r.stock !== null).map((r) => { const q = stockOf(r, s) ?? 0; return `<li class="flex items-center justify-between gap-2"><span class="min-w-0 truncate text-sm">${esc(r.name)}</span><span class="flex items-center gap-1.5"><button type="button" class="btn-ghost size-11 !min-h-11 !p-0" data-action="stock" data-id="${r.id}" data-d="-1" aria-label="Quitar uno de ${esc(r.name)}">${icon('minus', 'size-4')}</button><strong class="w-8 text-center tnum ${q === 0 ? 'text-clay' : ''}">${q}</strong><button type="button" class="btn-ghost size-11 !min-h-11 !p-0" data-action="stock" data-id="${r.id}" data-d="1" aria-label="Agregar uno de ${esc(r.name)}">${icon('plus', 'size-4')}</button></span></li>`; }).join('')}</ul>
+        <p class="text-xs muted">Si un premio llega a 0, el jugador ve un descuento equivalente en cancha valle.</p>
+      </section>
+      <section class="card space-y-3" aria-labelledby="blk-h">
+        <h2 id="blk-h" class="text-sm font-extrabold">Bloquear horario por reserva presencial o telefónica</h2>
+        <p class="text-sm muted">Evita el doble agendamiento: lo que bloquees aquí desaparece de la app al instante.</p>
+        <form id="block-form" class="space-y-3" novalidate>
+          <div><label for="b-date" class="label">Día</label><select id="b-date" class="field">${dates.map((d) => `<option value="${d}" ${d === blockDate ? 'selected' : ''}>${esc(fmtDateShort(d))}</option>`).join('')}</select></div>
+          <div class="grid grid-cols-2 gap-3">
+            <div><label for="b-slot" class="label">Bloque</label><select id="b-slot" class="field">${slots.map((x) => `<option value="${x.start}">${x.start}–${x.end}</option>`).join('')}</select></div>
+            <div><label for="b-court" class="label">Cancha</label><select id="b-court" class="field">${ALL_COURTS.map((c) => `<option value="${c.id}">${esc(c.name)}</option>`).join('')}</select></div>
+          </div>
+          <button type="submit" class="btn-navy w-full">Bloquear en la app</button>
+        </form>
+        ${blocks.length ? `<ul class="space-y-1.5">${blocks.map((b) => `<li class="flex items-center justify-between gap-2 rounded-lg bg-shell px-3 py-1.5 text-sm"><span class="tnum">${esc(courtName(b.c))}, ${esc(fmtDateShort(b.d))} ${b.st}</span><button type="button" class="min-h-11 rounded px-2 text-xs font-bold underline" data-action="unblock" data-k="${esc(b.k)}">Liberar</button></li>`).join('')}</ul>` : ''}
+      </section>
+      <section class="card" aria-labelledby="log-h">
+        <h2 id="log-h" class="text-sm font-extrabold">Bitácora de control</h2>
+        <ul class="mt-2 space-y-1.5 text-sm">${s.club.log.length ? s.club.log.slice(0, 8).map((l) => `<li class="flex gap-2"><span class="shrink-0 text-xs muted tnum">${new Date(l.at).toLocaleTimeString('es-CL', { hour: '2-digit', minute: '2-digit' })}</span><span>${esc(l.text)}</span></li>`).join('') : '<li class="text-sm muted">Aún no hay ajustes. Cada cambio del panel queda registrado aquí.</li>'}</ul>
+      </section>`;
+  }
+
+  function render() {
+    const gate = !isClubSession();
+    $('#gate')!.classList.toggle('hidden', !gate);
+    $('#dash')!.classList.toggle('hidden', gate);
+    $('#logout')!.classList.toggle('hidden', gate);
+    $('#logout')!.classList.toggle('inline-flex', !gate);
+    if (gate) return;
+    $$('#tabs [data-tab]').forEach((b) => b.setAttribute('aria-selected', String(b.dataset.tab === tab)));
+    // No re-renderiza mientras se escribe en un campo del panel.
+    const a = document.activeElement as HTMLElement | null;
+    if (a && ['INPUT', 'SELECT'].includes(a.tagName) && $('#panel')!.contains(a)) return;
+    $('#panel')!.innerHTML = { resumen, recepcion, reglas, operacion }[tab]();
+  }
+
+  boot({ auth: 'none', render });
+
+  $('#pin-form')!.addEventListener('submit', (e) => {
+    e.preventDefault();
+    const ok = $<HTMLInputElement>('#pin')!.value === '1234';
+    $('#pin-err')!.classList.toggle('hidden', ok);
+    if (ok) { addMemberRole('club'); render(); window.scrollTo(0, 0); } else $('#pin')!.focus();
+  });
+  $('#logout')!.addEventListener('click', () => { addMemberRole(null); location.assign('/'); });
+  $('#tabs')!.addEventListener('click', (e) => {
+    const b = (e.target as HTMLElement).closest<HTMLElement>('[data-tab]');
+    if (b) { tab = b.dataset.tab as Tab; (document.activeElement as HTMLElement)?.blur?.(); render(); }
+  });
+
+  const panel = $('#panel')!;
+  panel.addEventListener('submit', (e) => {
+    e.preventDefault();
+    const f = (e.target as HTMLElement).id;
+    if (f === 'val-form') {
+      const raw = $<HTMLInputElement>('#val-code')!.value;
+      const m = raw.match(/(LD-\d{4}|EC-\d{5})/i);
+      if (!m) { toast('Código no válido. Usa el formato LD-1234 o EC-12345.', 'error'); return; }
+      validate(m[1]);
+    }
+    if (f === 'rules-form') {
+      const v = (id: string) => Number($<HTMLInputElement>(id)!.value);
+      const r = setRules({ valle: v('#r-valle'), punta: v('#r-punta'), recurrencia: v('#r-rec'), reciclaje: v('#r-eco'), valleBoost: v('#r-boost') });
+      toast(r.msg, r.ok ? 'ok' : 'error'); (document.activeElement as HTMLElement)?.blur?.(); render();
+    }
+    if (f === 'block-form') {
+      const r = blockSlot($<HTMLSelectElement>('#b-date')!.value, $<HTMLSelectElement>('#b-slot')!.value, $<HTMLSelectElement>('#b-court')!.value);
+      toast(r.msg, r.ok ? 'ok' : 'error'); (document.activeElement as HTMLElement)?.blur?.(); render();
+    }
+  });
+  panel.addEventListener('change', (e) => {
+    if ((e.target as HTMLElement).id === 'b-date') { blockDate = (e.target as HTMLSelectElement).value; (e.target as HTMLElement).blur(); render(); ($('#b-date') as HTMLSelectElement).value = blockDate; }
+  });
+
+  function validate(code: string) {
+    const c = code.toUpperCase();
+    const r = c.startsWith('LD-') ? validateBooking(c) : validateVoucher(c);
+    toast(r.msg, r.ok ? 'ok' : 'error');
+  }
+
+  onAction(panel, (a, el) => {
+    if (a === 'val') validate(el.dataset.code!);
+    if (a === 'stock') { const id = Number(el.dataset.id); const r = REWARDS.find((x) => x.id === id)!; setStock(id, (stockOf(r) ?? 0) + Number(el.dataset.d)); }
+    if (a === 'unblock') unblockSlot(el.dataset.k!);
+  });
+  panel.addEventListener('click', (e) => {
+    const t = (e.target as HTMLElement).closest('#boost');
+    if (t) { const r = getState().club.rules; const res = setRules({ boostActive: !r.boostActive }); toast(r.boostActive ? 'Doble Bono Valle desactivado.' : `Doble Bono Valle activado: ${fmtPts(r.valleBoost)} pts en horario valle.`, res.ok ? 'ok' : 'error'); }
+  });
+</script>

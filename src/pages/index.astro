@@ -1,0 +1,135 @@
+---
+import AppLayout from '../layouts/AppLayout.astro';
+import Logo from '../components/Logo.astro';
+import { icon } from '../lib/icons';
+---
+<AppLayout title="Ingresar" chrome={false}>
+  <div class="flex min-h-dvh flex-col">
+    <!-- Portada: cancha de pádel vista desde arriba -->
+    <section class="on-dark relative overflow-hidden bg-navy px-6 pb-9 pt-[max(2.5rem,env(safe-area-inset-top))] text-mist">
+      <svg class="pointer-events-none absolute -right-10 -top-6 w-72 opacity-40" viewBox="0 0 200 300" fill="none" stroke="#F3CD74" stroke-width="2" aria-hidden="true">
+        <rect x="20" y="10" width="160" height="280" rx="4"/><path d="M20 150h160M100 80v140M20 80h160M20 220h160"/>
+        <path d="M20 150h-8M188 150h-8" stroke-width="4"/>
+      </svg>
+      <Logo class="relative size-16" />
+      <h1 class="relative mt-6 max-w-[16ch] text-[2rem] font-extrabold leading-[1.1] tracking-tight">Reserva en segundos. Juega y suma puntos.</h1>
+      <p class="relative mt-3 max-w-[34ch] text-[15px] leading-relaxed text-mist/85">Entre Canchas es el programa de beneficios de Club Los Domos, en Lampa. Los puntos que ganas se canjean por premios reales en el club.</p>
+    </section>
+
+    <div class="-mt-4 flex-1 space-y-5 rounded-t-3xl bg-mist px-6 pb-10 pt-6">
+      <!-- Formulario de registro -->
+      <form id="signup" class="space-y-4" novalidate>
+        <div>
+          <label for="name" class="label">¿Cómo te llamamos?</label>
+          <input id="name" name="name" class="field" autocomplete="given-name" maxlength="40" placeholder="Tu nombre" required />
+          <p id="name-err" class="mt-1.5 hidden text-sm font-semibold text-red-700" role="alert"></p>
+        </div>
+        <fieldset>
+          <legend class="label">¿Qué juegas más?</legend>
+          <div class="grid grid-cols-2 gap-2.5">
+            <label class="cursor-pointer"><input type="radio" name="sport" value="Pádel" class="peer sr-only" checked />
+              <span class="flex min-h-12 items-center justify-center gap-2 rounded-xl border border-line bg-white px-3 text-sm font-bold transition peer-checked:border-navy peer-checked:bg-navy peer-checked:text-mist peer-focus-visible:outline peer-focus-visible:outline-[3px] peer-focus-visible:outline-offset-2 peer-focus-visible:outline-navy">Pádel</span></label>
+            <label class="cursor-pointer"><input type="radio" name="sport" value="Tenis" class="peer sr-only" />
+              <span class="flex min-h-12 items-center justify-center gap-2 rounded-xl border border-line bg-white px-3 text-sm font-bold transition peer-checked:border-navy peer-checked:bg-navy peer-checked:text-mist peer-focus-visible:outline peer-focus-visible:outline-[3px] peer-focus-visible:outline-offset-2 peer-focus-visible:outline-navy">Tenis</span></label>
+          </div>
+        </fieldset>
+        <div>
+          <label class="flex cursor-pointer items-start gap-3 text-sm leading-snug">
+            <input id="consent" type="checkbox" class="mt-0.5 size-5 shrink-0 accent-[#1a2b56]" />
+            <span>Acepto que Entre Canchas guarde mi nombre, deporte y actividad en este dispositivo para llevar mis puntos. <button type="button" id="open-privacy" class="font-bold underline underline-offset-2">Ver cómo se usan mis datos</button></span>
+          </label>
+          <p id="consent-err" class="mt-1.5 hidden text-sm font-semibold text-red-700" role="alert">Para crear tu cuenta necesitamos tu consentimiento.</p>
+        </div>
+        <button id="submit" type="submit" class="btn-navy w-full py-3.5 text-[15px]"><span id="submit-label">Crear mi cuenta y recibir 50 puntos</span></button>
+      </form>
+
+      <!-- Usuario que vuelve -->
+      <div id="returning" class="hidden space-y-3">
+        <p class="text-lg font-extrabold">Hola de nuevo, <span data-bind="name"></span></p>
+        <p class="text-sm muted">Tienes <strong data-bind="points" class="tnum"></strong> acumulados. Tu actividad sigue guardada en este navegador.</p>
+        <button id="continue" type="button" class="btn-navy w-full py-3.5 text-[15px]">Continuar</button>
+        <button id="switch-user" type="button" class="btn-ghost w-full">No soy yo: empezar de nuevo</button>
+      </div>
+
+      <!-- Reglas -->
+      <section class="card" aria-labelledby="rules-h">
+        <h2 id="rules-h" class="text-sm font-extrabold">Cómo funcionan los puntos <span class="font-semibold muted">(1 punto = $10)</span></h2>
+        <ul id="rules" class="mt-3 space-y-2.5 text-sm"></ul>
+      </section>
+
+      <a href="/club/" class="btn-sun w-full">
+        <span set:html={icon('chart', 'size-5')} />
+        Soy del club: entrar al panel de Los Domos
+      </a>
+    </div>
+  </div>
+</AppLayout>
+
+<script>
+  import { getState, login, register, resetAll } from '../lib/store';
+  import { $, boot, openSheet, toast, fillHeader, esc } from '../lib/ui';
+  import { icon } from '../lib/icons';
+  import { clp, ptsToClp, fmtPts } from '../lib/rules';
+
+  function renderRules() {
+    const r = getState().club.rules;
+    const row = (ic: string, bg: string, html: string) =>
+      `<li class="flex items-start gap-3"><span class="mt-0.5 grid size-7 shrink-0 place-items-center rounded-lg ${bg}">${icon(ic, 'size-4')}</span><span>${html}</span></li>`;
+    $('#rules')!.innerHTML = [
+      row('bolt', 'bg-sun text-navy', `<strong>Horario valle</strong> (lun–vie, 09:00–16:00 h): <strong>+${r.boostActive ? r.valleBoost : r.valle} pts</strong>, ${clp(ptsToClp(r.boostActive ? r.valleBoost : r.valle))} en canjes${r.boostActive ? ' (Doble Bono Valle activo)' : ''}`),
+      row('flame', 'bg-navy text-sun', `<strong>Horario punta</strong> (18:00–23:00 h y fines de semana): <strong>+${r.punta} pts</strong>`),
+      row('trophy', 'bg-sun text-navy', `<strong>Bono de recurrencia</strong>: <strong>+${r.recurrencia} pts</strong> al completar 3 partidos en el mes`),
+      row('leaf', 'bg-pitch text-white', `<strong>Reciclaje</strong>: <strong>+${r.reciclaje} pts</strong> por cada 3 pelotas usadas en el punto limpio`),
+    ].join('');
+    $('#submit-label')!.textContent = `Crear mi cuenta y recibir ${r.bienvenida} puntos`;
+  }
+
+  boot({
+    auth: 'none',
+    render() {
+      renderRules();
+      const has = !!getState().profile;
+      $('#signup')!.classList.toggle('hidden', has);
+      $('#returning')!.classList.toggle('hidden', !has);
+    },
+  });
+
+  const form = $<HTMLFormElement>('#signup')!;
+  form.addEventListener('submit', (e) => {
+    e.preventDefault();
+    const name = ($<HTMLInputElement>('#name')!).value;
+    const sport = (new FormData(form).get('sport') as 'Pádel' | 'Tenis') ?? 'Pádel';
+    const consent = $<HTMLInputElement>('#consent')!.checked;
+    const nameErr = $('#name-err')!, consentErr = $('#consent-err')!;
+    nameErr.classList.add('hidden'); consentErr.classList.add('hidden');
+    if (name.trim().length < 2) {
+      nameErr.textContent = 'Escribe tu nombre (mínimo 2 letras).';
+      nameErr.classList.remove('hidden'); $('#name')!.focus(); return;
+    }
+    if (!consent) { consentErr.classList.remove('hidden'); $('#consent')!.focus(); return; }
+    const res = register(name, sport);
+    if (!res.ok) { nameErr.textContent = res.msg; nameErr.classList.remove('hidden'); return; }
+    sessionStorage.setItem('ec:flash', res.msg);
+    location.assign('/inicio/');
+  });
+
+  $('#open-privacy')!.addEventListener('click', () => openSheet('Tus datos en Entre Canchas', `
+    <div class="space-y-3 text-sm leading-relaxed">
+      <p>Guardamos solo lo necesario para que el programa funcione: tu <strong>nombre</strong>, tu <strong>deporte favorito</strong> y tu <strong>actividad</strong> (reservas, puntos y canjes).</p>
+      <p>En este prototipo todo queda <strong>en tu navegador</strong> (almacenamiento local y dos cookies funcionales). No enviamos nada a un servidor.</p>
+      <p>Cumplimos la Ley N.° 21.719: puedes <strong>descargar</strong> tus datos o <strong>borrarlos</strong> cuando quieras desde tu perfil.</p>
+      <button type="button" class="btn-navy w-full" id="privacy-ok">Entendido</button>
+    </div>`, (_r, close) => $('#privacy-ok')!.addEventListener('click', close)));
+
+  $('#continue')!.addEventListener('click', () => { login(); location.assign('/inicio/'); });
+
+  $('#switch-user')?.addEventListener('click', () => {
+    openSheet('¿Empezar de nuevo?', `
+      <p class="text-sm leading-relaxed">Se borrarán tus puntos, reservas y canjes de este navegador. Esta acción no se puede deshacer.</p>
+      <div class="mt-4 grid grid-cols-2 gap-2.5"><button type="button" class="btn-ghost" id="no">Cancelar</button><button type="button" class="btn-navy" id="yes">Borrar y empezar</button></div>`,
+      (_r, close) => {
+        $('#no')!.addEventListener('click', close);
+        $('#yes')!.addEventListener('click', () => { resetAll(); close(); toast('Empezaste de cero.', 'info'); });
+      });
+  });
+</script>

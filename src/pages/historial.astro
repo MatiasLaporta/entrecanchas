@@ -1,0 +1,89 @@
+---
+import AppLayout from '../layouts/AppLayout.astro';
+---
+<AppLayout title="Historial" active="historial">
+  <div class="space-y-4">
+    <h1 class="text-xl font-extrabold tracking-tight">Mi historial</h1>
+    <div class="grid grid-cols-2 gap-1 rounded-xl bg-shell p-1" role="tablist" aria-label="Vista">
+      <button type="button" role="tab" id="tab-mov" aria-selected="true" aria-controls="panel-mov" class="min-h-10 rounded-lg text-sm font-bold aria-selected:bg-navy aria-selected:text-mist">Movimientos</button>
+      <button type="button" role="tab" id="tab-res" aria-selected="false" aria-controls="panel-res" class="min-h-10 rounded-lg text-sm font-bold aria-selected:bg-navy aria-selected:text-mist">Reservas</button>
+    </div>
+
+    <section id="panel-mov" role="tabpanel" aria-labelledby="tab-mov" class="space-y-3">
+      <div class="flex gap-2" id="filters" role="group" aria-label="Filtrar movimientos">
+        <button type="button" class="chip" data-f="all" aria-pressed="true">Todo</button>
+        <button type="button" class="chip" data-f="gain" aria-pressed="false">Puntos ganados</button>
+        <button type="button" class="chip" data-f="spend" aria-pressed="false">Canjes</button>
+      </div>
+      <ul id="entries" class="space-y-2"></ul>
+    </section>
+
+    <section id="panel-res" role="tabpanel" aria-labelledby="tab-res" class="hidden space-y-2.5">
+      <ul id="bookings" class="space-y-2.5"></ul>
+    </section>
+  </div>
+</AppLayout>
+
+<script>
+  import { getState, cancelBooking, canCancel, bookingStart, validateBooking } from '../lib/store';
+  import { $, $$, boot, entryRow, esc, openSheet, qrSheet, toast, onAction } from '../lib/ui';
+  import { icon } from '../lib/icons';
+  import { courtName, fmtDateLong, fmtPts, clp } from '../lib/rules';
+
+  let filter = 'all';
+  let tab: 'mov' | 'res' = location.hash === '#reservas' ? 'res' : 'mov';
+
+  function setTab() {
+    $('#tab-mov')!.setAttribute('aria-selected', String(tab === 'mov'));
+    $('#tab-res')!.setAttribute('aria-selected', String(tab === 'res'));
+    $('#panel-mov')!.classList.toggle('hidden', tab !== 'mov');
+    $('#panel-res')!.classList.toggle('hidden', tab !== 'res');
+  }
+
+  const STATUS: Record<string, [string, string]> = {
+    pendiente: ['Por jugar', 'bg-sun text-navy'], validada: ['Asistencia validada', 'bg-pitch text-white'], cancelada: ['Cancelada', 'bg-slate-200 text-navy/70'],
+  };
+
+  function render() {
+    setTab();
+    const s = getState();
+    $$('#filters [data-f]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.f === filter)));
+    const items = s.history.filter((h) => filter === 'all' || (filter === 'gain' ? h.kind === 'gain' : h.kind === 'spend'));
+    $('#entries')!.innerHTML = items.length ? items.map(entryRow).join('')
+      : `<li class="card text-center text-sm muted">No hay movimientos en esta vista todavía.</li>`;
+
+    const bs = s.bookings.slice().sort((a, b) => bookingStart(b).getTime() - bookingStart(a).getTime());
+    $('#bookings')!.innerHTML = bs.length ? bs.map((b) => {
+      const [label, cls] = STATUS[b.status];
+      return `<li class="card"><div class="flex items-start justify-between gap-2"><div>
+          <p class="text-sm font-extrabold">${esc(courtName(b.court))}, ${esc(fmtDateLong(b.date))}</p>
+          <p class="text-xs muted tnum">${b.start}–${b.end} h · ${clp(b.price)}${b.discount ? ' (con cupón)' : ''} · ${esc(b.code)}</p></div>
+          <span class="badge shrink-0 ${cls}">${label}</span></div>
+        ${b.status === 'pendiente' ? `<div class="mt-3 grid grid-cols-2 gap-2"><button type="button" class="btn-navy min-h-11 text-xs" data-action="qr" data-id="${b.id}">${icon('qr', 'size-4')} Ver QR</button>
+          <button type="button" class="btn-ghost min-h-11 text-xs" data-action="cancel" data-id="${b.id}" ${canCancel(b) ? '' : 'disabled'}>Cancelar</button></div>
+          ${canCancel(b) ? '' : '<p class="mt-2 text-xs muted">Ya no se puede cancelar (menos de 2 horas para el partido).</p>'}
+          <button type="button" class="mt-2 w-full rounded-lg py-2 text-xs font-bold underline underline-offset-2" data-action="demo-validate" data-id="${b.id}">Simular llegada: recepción valida mi QR</button>` : ''}
+        ${b.status === 'validada' ? `<p class="mt-2 text-xs font-bold text-pitch tnum">+${fmtPts(b.pts)} pts acreditados</p>` : ''}</li>`;
+    }).join('') : `<li class="card text-center text-sm muted">Aún no tienes reservas. <a href="/reservar/" class="font-bold underline">Reserva tu primera cancha.</a></li>`;
+  }
+
+  boot({ render });
+
+  $('#filters')!.addEventListener('click', (e) => { const b = (e.target as HTMLElement).closest<HTMLElement>('[data-f]'); if (b) { filter = b.dataset.f!; render(); } });
+  $('#tab-mov')!.addEventListener('click', () => { tab = 'mov'; render(); });
+  $('#tab-res')!.addEventListener('click', () => { tab = 'res'; render(); });
+
+  onAction(document, (a, el) => {
+    const b = getState().bookings.find((x) => x.id === el.dataset.id);
+    if (!b) return;
+    if (a === 'qr') qrSheet('Tu reserva', b.code, `${courtName(b.court)}, ${fmtDateLong(b.date)}, ${b.start} h.`, `EC|B|${b.code}`);
+    if (a === 'cancel') openSheet('¿Cancelar la reserva?', `
+      <p class="text-sm">${esc(courtName(b.court))}, ${esc(fmtDateLong(b.date))}, ${b.start} h.${b.voucherId ? ' Tu cupón de descuento volverá a estar activo.' : ''}</p>
+      <div class="mt-4 grid grid-cols-2 gap-2.5"><button type="button" class="btn-ghost" id="no">Mantener</button><button type="button" class="btn-navy" id="yes">Cancelar reserva</button></div>`,
+      (root, close) => {
+        root.querySelector('#no')!.addEventListener('click', close);
+        root.querySelector('#yes')!.addEventListener('click', () => { const r = cancelBooking(b.id); close(); toast(r.msg, r.ok ? 'ok' : 'error'); });
+      });
+    if (a === 'demo-validate') { const r = validateBooking(b.id); toast(r.msg, r.ok ? 'ok' : 'error'); }
+  });
+</script>

@@ -1,0 +1,66 @@
+@import "tailwindcss";
+@import "@fontsource-variable/plus-jakarta-sans";
+
+@theme {
+  --font-sans: "Plus Jakarta Sans Variable", system-ui, -apple-system, "Segoe UI", sans-serif;
+  --color-navy: #1a2b56;
+  --color-navy-deep: #12203f;
+  --color-pitch: #2e7d32;
+  --color-sun: #f3cd74;
+  --color-mist: #f5fbf9;
+  --color-shell: #e8f0ee;
+  --color-line: #d5e2de;
+  --color-clay: #9a4a14;
+}
+
+html { background: var(--color-shell); color: var(--color-navy); scroll-padding-bottom: 6rem; }
+body { font-family: var(--font-sans); -webkit-tap-highlight-color: transparent; text-wrap: pretty; }
+h1, h2, h3 { text-wrap: balance; }
+.tnum { font-variant-numeric: tabular-nums; }
+
+:focus-visible { outline: 3px solid var(--color-navy); outline-offset: 2px; border-radius: 6px; }
+.on-dark :focus-visible, .on-dark:focus-visible { outline-color: var(--color-sun); }
+
+@layer components {
+  .card { @apply rounded-2xl border border-line bg-white p-4; }
+  .btn { @apply inline-flex min-h-11 items-center justify-center gap-2 rounded-xl px-4 py-2.5 text-sm font-bold transition active:scale-[.98] disabled:cursor-not-allowed disabled:opacity-50; }
+  .btn-navy { @apply inline-flex min-h-11 items-center justify-center gap-2 rounded-xl px-4 py-2.5 text-sm font-bold transition active:scale-[.98] disabled:cursor-not-allowed disabled:opacity-50 bg-navy text-mist hover:bg-navy-deep; }
+  .btn-sun { @apply inline-flex min-h-11 items-center justify-center gap-2 rounded-xl px-4 py-2.5 text-sm font-bold transition active:scale-[.98] disabled:cursor-not-allowed disabled:opacity-50 bg-sun text-navy hover:brightness-95; }
+  .btn-pitch { @apply inline-flex min-h-11 items-center justify-center gap-2 rounded-xl px-4 py-2.5 text-sm font-bold transition active:scale-[.98] disabled:cursor-not-allowed disabled:opacity-50 bg-pitch text-white hover:brightness-110; }
+  .btn-ghost { @apply inline-flex min-h-11 items-center justify-center gap-2 rounded-xl px-4 py-2.5 text-sm font-bold transition active:scale-[.98] disabled:cursor-not-allowed disabled:opacity-50 border border-line bg-white text-navy hover:border-navy; }
+  .chip { @apply inline-flex min-h-9 items-center gap-1.5 rounded-full border border-line bg-white px-3.5 text-xs font-bold text-navy transition; }
+  .chip[aria-pressed="true"], .chip[aria-selected="true"] { @apply border-navy bg-navy text-mist; }
+  .field { @apply min-h-11 w-full rounded-xl border border-slate-300 bg-white px-3.5 text-base text-navy placeholder:text-slate-400; }
+  .label { @apply mb-1.5 block text-sm font-bold text-navy; }
+  .muted { @apply text-navy/70; }
+  .badge { @apply inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[11px] font-extrabold; }
+}
+
+/* Motivo de líneas de cancha (decorativo, usado en tarjetas oscuras) */
+.court-lines {
+  background-image:
+    linear-gradient(to right, rgba(243,205,116,.16) 1.5px, transparent 1.5px),
+    linear-gradient(to bottom, rgba(243,205,116,.16) 1.5px, transparent 1.5px);
+  background-size: 100% 100%;
+}
+
+/* Hoja inferior (diálogo nativo) */
+dialog.sheet {
+  margin: auto auto 0; width: 100%; max-width: 440px; max-height: 88dvh;
+  border: 0; padding: 0; background: var(--color-mist); color: var(--color-navy);
+  border-radius: 1.5rem 1.5rem 0 0; overflow: auto; overscroll-behavior: contain;
+}
+dialog.sheet::backdrop { background: rgb(18 32 63 / .55); }
+dialog.sheet[open] { animation: sheet-in .22s ease-out; }
+@keyframes sheet-in { from { transform: translateY(24px); opacity: .6; } }
+
+.toast-in { animation: toast-in .2s ease-out; }
+@keyframes toast-in { from { transform: translate(-50%, -8px); opacity: 0; } }
+
+@keyframes pop { 0% { transform: scale(.9); } 60% { transform: scale(1.06); } 100% { transform: scale(1); } }
+.pop { animation: pop .35s ease-out; }
+
+@media (prefers-reduced-motion: reduce) {
+  *, ::before, ::after { animation-duration: .001ms !important; transition-duration: .001ms !important; }
+}
+

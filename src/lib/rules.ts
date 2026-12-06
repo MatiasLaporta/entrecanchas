@@ -1,0 +1,153 @@
+// Reglas de negocio de Entre Canchas (fuente: Entregables PEP801 Parte I y II).
+
+export const CLUB = {
+  name: 'Club de Pádel y Tenis Los Domos',
+  short: 'Los Domos',
+  city: 'Lampa',
+  adminPin: '1234', // PIN de demostración del panel B2B
+} as const;
+
+export const POINT_CLP = 10; // 1 punto = $10 CLP
+
+export type Sport = 'Pádel' | 'Tenis';
+export type Tier = 'valle' | 'punta';
+
+export interface Rules {
+  valle: number;
+  punta: number;
+  recurrencia: number;
+  reciclaje: number;
+  bienvenida: number;
+  valleBoost: number; // "Doble Bono Valle" (contingencia A)
+  boostActive: boolean;
+}
+
+export const DEFAULT_RULES: Rules = {
+  valle: 250,
+  punta: 100,
+  recurrencia: 150,
+  reciclaje: 50,
+  bienvenida: 50,
+  valleBoost: 350,
+  boostActive: false,
+};
+
+export const TARIFF: Record<Tier, number> = { valle: 18000, punta: 24000 };
+export const RECURRENCE_TARGET = 3; // partidos validados al mes
+export const BALLS_PER_BONUS = 3;
+export const MAX_BALLS_PER_DAY = 9;
+export const CANCEL_LIMIT_HOURS = 2;
+export const VOUCHER_DAYS = 30;
+export const COMMISSION = 0.08;
+
+// Línea base y metas del piloto (documento Entregable II)
+export const BASE = {
+  valleOccupancy: 28,
+  puntaOccupancy: 85,
+  valleOccupancyNow: 33.5,
+  digitalShare: 72,
+  balls: 165,
+  ballsGoal: 150,
+  breakEvenBookings: 80,
+  monthlyCost: 185000,
+  subscription: 45000,
+  avgTariff: 22000,
+  usersGoal: 150,
+};
+
+export const COURTS: Record<Sport, { id: string; name: string }[]> = {
+  Pádel: [1, 2, 3, 4].map((n) => ({ id: `P${n}`, name: `Pádel ${n}` })),
+  Tenis: [1, 2].map((n) => ({ id: `T${n}`, name: `Tenis ${n}` })),
+};
+export const ALL_COURTS = [...COURTS['Pádel'], ...COURTS['Tenis']];
+export const courtName = (id: string) => ALL_COURTS.find((c) => c.id === id)?.name ?? id;
+
+export interface Slot { start: string; end: string; tier: Tier }
+
+// Bloques de 90 minutos. Valle: lun–vie 09:00–16:00. Punta: lun–vie 18:00–23:00 y fines de semana.
+const WEEKDAY: Slot[] = [
+  { start: '09:00', end: '10:30', tier: 'valle' },
+  { start: '10:30', end: '12:00', tier: 'valle' },
+  { start: '12:00', end: '13:30', tier: 'valle' },
+  { start: '14:30', end: '16:00', tier: 'valle' },
+  { start: '18:00', end: '19:30', tier: 'punta' },
+  { start: '19:30', end: '21:00', tier: 'punta' },
+  { start: '21:00', end: '22:30', tier: 'punta' },
+];
+const WEEKEND: Slot[] = [
+  { start: '10:00', end: '11:30', tier: 'punta' },
+  { start: '11:30', end: '13:00', tier: 'punta' },
+  { start: '15:00', end: '16:30', tier: 'punta' },
+  { start: '16:30', end: '18:00', tier: 'punta' },
+  { start: '18:00', end: '19:30', tier: 'punta' },
+  { start: '19:30', end: '21:00', tier: 'punta' },
+];
+
+export function isWeekend(date: string): boolean {
+  const d = parseDate(date).getDay();
+  return d === 0 || d === 6;
+}
+export const slotsFor = (date: string): Slot[] => (isWeekend(date) ? WEEKEND : WEEKDAY);
+
+export interface Reward {
+  id: number;
+  name: string;
+  cost: number;
+  desc: string;
+  kind: 'discount' | 'drink' | 'balls' | 'class';
+  stock: number | null; // null = sin límite (digital)
+}
+
+export const REWARDS: Reward[] = [
+  { id: 1, name: 'Descuento $2.500 en cancha valle', cost: 250, desc: 'Se aplica al reservar de lunes a viernes entre 09:00 y 16:00 h.', kind: 'discount', stock: null },
+  { id: 2, name: 'Bebida isotónica 500 ml', cost: 150, desc: 'Retiro inmediato en la cafetería del club.', kind: 'drink', stock: 24 },
+  { id: 3, name: 'Tubo de 3 pelotas de pádel o tenis', cost: 450, desc: 'Retiro en la tienda. Sujeto a stock.', kind: 'balls', stock: 12 },
+  { id: 4, name: 'Cupo en clínica grupal de iniciación', cost: 600, desc: 'Clase de 60 minutos con profesor del club.', kind: 'class', stock: 8 },
+];
+
+export const LEVELS = [
+  { name: 'Novato', min: 0 },
+  { name: 'Habitual', min: 500 },
+  { name: 'Leyenda Domos', min: 1500 },
+] as const;
+
+// ---------- Fechas y formato ----------
+export const pad = (n: number) => String(n).padStart(2, '0');
+export const dateKey = (d: Date) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+export const monthKey = (d: Date | string) => (typeof d === 'string' ? d : dateKey(d)).slice(0, 7);
+export function parseDate(key: string, time = '00:00'): Date {
+  const [y, m, d] = key.split('-').map(Number);
+  const [hh, mm] = time.split(':').map(Number);
+  return new Date(y, m - 1, d, hh, mm);
+}
+export const clp = (n: number) => '$' + Math.round(n).toLocaleString('es-CL');
+export const ptsToClp = (p: number) => p * POINT_CLP;
+export const fmtPts = (n: number) => n.toLocaleString('es-CL');
+
+const DAY = ['dom', 'lun', 'mar', 'mié', 'jue', 'vie', 'sáb'];
+const DAY_LONG = ['domingo', 'lunes', 'martes', 'miércoles', 'jueves', 'viernes', 'sábado'];
+const MONTH = ['ene', 'feb', 'mar', 'abr', 'may', 'jun', 'jul', 'ago', 'sep', 'oct', 'nov', 'dic'];
+export const dayShort = (key: string) => DAY[parseDate(key).getDay()];
+export const fmtDateLong = (key: string) => {
+  const d = parseDate(key);
+  return `${DAY_LONG[d.getDay()]} ${d.getDate()} de ${MONTH[d.getMonth()]}`;
+};
+export const fmtDateShort = (key: string) => {
+  const d = parseDate(key);
+  return `${DAY[d.getDay()]} ${d.getDate()} ${MONTH[d.getMonth()]}`;
+};
+
+// ---------- Disponibilidad simulada (determinista) ----------
+// Reproduce la ocupación observada en Los Domos: ~28 % valle y ~85 % punta.
+function hash01(s: string): number {
+  let h = 2166136261;
+  for (let i = 0; i < s.length; i++) {
+    h ^= s.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  return ((h >>> 0) % 1000) / 1000;
+}
+export const slotKey = (date: string, start: string, courtId: string) => `${date}|${start}|${courtId}`;
+export function baseBusy(date: string, start: string, courtId: string, tier: Tier): boolean {
+  return hash01(slotKey(date, start, courtId)) < (tier === 'valle' ? 0.28 : 0.85);
+}

@@ -1,0 +1,83 @@
+---
+import AppLayout from '../layouts/AppLayout.astro';
+import { icon } from '../lib/icons';
+---
+<AppLayout title="Mi perfil">
+  <div class="space-y-5">
+    <div>
+      <a href="/inicio/" class="inline-flex min-h-11 items-center gap-1 rounded-lg text-sm font-bold"><span class="rotate-180" set:html={icon('chevron', 'size-4')} /> Volver al inicio</a>
+      <h1 class="text-xl font-extrabold tracking-tight">Mi perfil y privacidad</h1>
+    </div>
+    <button type="button" id="logout" class="btn-ghost w-full"><span set:html={icon('logout', 'size-4')} /> Cerrar sesión</button>
+
+    <form id="profile" class="card space-y-4" novalidate>
+      <div>
+        <label for="p-name" class="label">Nombre</label>
+        <input id="p-name" class="field" maxlength="40" autocomplete="given-name" />
+        <p id="p-err" class="mt-1.5 hidden text-sm font-semibold text-red-700" role="alert"></p>
+      </div>
+      <fieldset>
+        <legend class="label">Deporte favorito</legend>
+        <div class="grid grid-cols-2 gap-2">
+          <button type="button" class="chip min-h-11 justify-center" data-sport="Pádel">Pádel</button>
+          <button type="button" class="chip min-h-11 justify-center" data-sport="Tenis">Tenis</button>
+        </div>
+      </fieldset>
+      <p class="text-xs muted">Cuenta creada el <span id="since"></span>. Nivel actual: <strong data-bind="level"></strong>.</p>
+      <button type="submit" class="btn-navy w-full">Guardar cambios</button>
+    </form>
+
+    <section class="card space-y-3" aria-labelledby="priv-h">
+      <h2 id="priv-h" class="text-sm font-extrabold">Tus datos</h2>
+      <p class="text-sm muted">Tu actividad se guarda solo en este navegador, con dos cookies funcionales (sesión y consentimiento). Puedes llevarte una copia o borrar todo.</p>
+      <button type="button" id="export" class="btn-ghost w-full"><span set:html={icon('download', 'size-4')} /> Descargar mis datos (CSV)</button>
+      <button type="button" id="wipe" class="btn-ghost w-full text-clay"><span set:html={icon('trash', 'size-4')} /> Borrar todos mis datos</button>
+    </section>
+
+    <section class="card space-y-3" aria-labelledby="demo-h">
+      <h2 id="demo-h" class="text-sm font-extrabold">Explorar la app</h2>
+      <p class="text-sm muted">Carga un historial de ejemplo (2 partidos este mes y reciclaje) para ver cómo se comportan la billetera, el bono mensual y los niveles.</p>
+      <button type="button" id="demo" class="btn-sun w-full">Cargar datos de ejemplo</button>
+    </section>
+
+    <p class="text-center text-xs muted">Entre Canchas · prototipo del proyecto PEP801. Reservas, stock y cifras del club son simuladas.</p>
+  </div>
+</AppLayout>
+
+<script>
+  import { getState, updateProfile, exportCsv, resetAll, loadDemo, logout } from '../lib/store';
+  import { $, $$, boot, downloadFile, openSheet, toast } from '../lib/ui';
+  import type { Sport } from '../lib/rules';
+
+  let sport: Sport = 'Pádel';
+  function render() {
+    const p = getState().profile;
+    if (!p) return;
+    const input = $<HTMLInputElement>('#p-name')!;
+    if (document.activeElement !== input && !input.dataset.dirty) input.value = p.name;
+    if (!$('#profile')!.dataset.touched) sport = p.sport;
+    $$('[data-sport]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.sport === sport)));
+    $('#since')!.textContent = new Date(p.createdAt).toLocaleDateString('es-CL', { day: 'numeric', month: 'long', year: 'numeric' });
+  }
+  boot({ render });
+  $('#p-name')!.addEventListener('input', (e) => ((e.target as HTMLElement).dataset.dirty = '1'));
+  $$('[data-sport]').forEach((b) => b.addEventListener('click', () => { sport = b.dataset.sport as Sport; $('#profile')!.dataset.touched = '1'; render(); }));
+  $('#profile')!.addEventListener('submit', (e) => {
+    e.preventDefault();
+    const r = updateProfile($<HTMLInputElement>('#p-name')!.value, sport);
+    const err = $('#p-err')!;
+    err.classList.toggle('hidden', r.ok);
+    err.textContent = r.ok ? '' : r.msg;
+    if (r.ok) { delete $('#p-name')!.dataset.dirty; delete $('#profile')!.dataset.touched; toast(r.msg); }
+  });
+  $('#logout')!.addEventListener('click', () => { logout(); location.assign('/'); });
+  $('#export')!.addEventListener('click', () => { downloadFile('mis-datos-entre-canchas.csv', exportCsv()); toast('Descargamos tus datos.'); });
+  $('#demo')!.addEventListener('click', () => { const r = loadDemo(); toast(r.msg, r.ok ? 'ok' : 'error'); });
+  $('#wipe')!.addEventListener('click', () => openSheet('¿Borrar todos tus datos?', `
+    <p class="text-sm leading-relaxed">Se eliminarán tu cuenta, puntos, reservas y cupones de este navegador. No se puede deshacer.</p>
+    <div class="mt-4 grid grid-cols-2 gap-2.5"><button type="button" class="btn-ghost" id="no">Cancelar</button><button type="button" class="btn-navy" id="yes">Borrar todo</button></div>`,
+    (root, close) => {
+      root.querySelector('#no')!.addEventListener('click', close);
+      root.querySelector('#yes')!.addEventListener('click', () => { resetAll(); close(); location.assign('/'); });
+    }));
+</script>

@@ -1,0 +1,155 @@
+---
+import AppLayout from '../layouts/AppLayout.astro';
+import { icon } from '../lib/icons';
+---
+<AppLayout title="Inicio" active="inicio">
+  <div class="space-y-5">
+    <!-- Billetera -->
+    <section class="on-dark court-lines relative overflow-hidden rounded-3xl bg-navy p-5 text-mist" aria-labelledby="wallet-h">
+      <div class="flex items-start justify-between gap-3">
+        <div>
+          <h1 id="wallet-h" class="text-sm font-semibold text-mist/80">Hola, <span data-bind="name"></span>. Tu saldo:</h1>
+          <p id="wallet-pts" data-bind="points" class="mt-1 text-4xl font-extrabold leading-none text-sun tnum">0 pts</p>
+          <p class="mt-1.5 text-sm text-mist/85">Puedes canjear <strong data-bind="clp" class="tnum"></strong></p>
+        </div>
+        <span class="rounded-full bg-pitch px-3 py-1 text-xs font-bold text-white" data-bind="level">Novato</span>
+      </div>
+      <div class="mt-5 space-y-3 border-t border-mist/20 pt-4">
+        <div>
+          <div class="mb-1.5 flex justify-between text-xs"><span>Bono del mes: <strong id="rec-bonus">+150 pts</strong> al jugar 3 veces</span><strong id="rec-label" class="text-sun tnum">0 de 3</strong></div>
+          <div class="h-2 overflow-hidden rounded-full bg-mist/20" role="progressbar" aria-valuemin="0" aria-valuemax="3" id="rec-prog" aria-label="Partidos del mes"><div id="rec-bar" class="h-full rounded-full bg-sun transition-[width] duration-500" style="width:0%"></div></div>
+        </div>
+        <div>
+          <div class="mb-1.5 flex justify-between text-xs"><span id="lvl-text">Próximo nivel</span><strong id="lvl-pct" class="tnum text-sun"></strong></div>
+          <div class="h-2 overflow-hidden rounded-full bg-mist/20" role="progressbar" aria-valuemin="0" aria-valuemax="100" id="lvl-prog" aria-label="Progreso de nivel"><div id="lvl-bar" class="h-full rounded-full bg-mist/80 transition-[width] duration-500" style="width:0%"></div></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Próxima reserva -->
+    <section id="next" class="hidden" aria-labelledby="next-h"></section>
+
+    <!-- Punto limpio -->
+    <section class="card flex items-center justify-between gap-3 border-pitch/40" aria-labelledby="eco-h">
+      <div>
+        <h2 id="eco-h" class="text-sm font-extrabold">Punto limpio de pelotas</h2>
+        <p class="mt-0.5 text-sm muted">Deposita 3 pelotas usadas y suma <strong id="eco-pts">+50 pts</strong>.</p>
+      </div>
+      <button id="btn-recycle" type="button" class="btn-pitch shrink-0"><span set:html={icon('qr', 'size-4')} /> Escanear</button>
+    </section>
+
+    <!-- Accesos -->
+    <div class="grid grid-cols-2 gap-3">
+      <a href="/reservar/" class="card block transition hover:border-navy">
+        <span class="grid size-10 place-items-center rounded-xl bg-sun" set:html={icon('calendar', 'size-5')} />
+        <p class="mt-2.5 text-sm font-extrabold">Reservar cancha</p>
+        <p class="text-xs font-semibold text-pitch">Hasta <span id="max-pts">+250</span> pts en horario valle</p>
+      </a>
+      <a href="/canjes/" class="card block transition hover:border-navy">
+        <span class="grid size-10 place-items-center rounded-xl bg-sun" set:html={icon('gift', 'size-5')} />
+        <p class="mt-2.5 text-sm font-extrabold">Canjear premios</p>
+        <p class="text-xs muted" id="afford">4 premios disponibles</p>
+      </a>
+    </div>
+
+    <details class="card group">
+      <summary class="flex min-h-11 cursor-pointer list-none items-center justify-between text-sm font-extrabold">¿Cómo gano puntos? <span class="transition group-open:rotate-180" set:html={icon('chevronDown', 'size-5')} /></summary>
+      <ul id="rules-list" class="mt-3 space-y-2 text-sm"></ul>
+      <p class="mt-3 text-xs muted">Los puntos por partido se suman cuando recepción valida tu QR el día que juegas, no al reservar.</p>
+    </details>
+
+    <section aria-labelledby="act-h">
+      <div class="mb-2 flex items-center justify-between"><h2 id="act-h" class="text-sm font-extrabold">Actividad reciente</h2><a href="/historial/" class="rounded text-xs font-bold underline underline-offset-2">Ver todo</a></div>
+      <ul id="recent" class="space-y-2"></ul>
+    </section>
+  </div>
+</AppLayout>
+
+<script>
+  import { getState, levelInfo, monthlyMatches, activeBookings, bookingStart, recycleBalls, ballsToday } from '../lib/store';
+  import { $, boot, entryRow, esc, openSheet, qrSheet, toast, onAction } from '../lib/ui';
+  import { icon } from '../lib/icons';
+  import { REWARDS, RECURRENCE_TARGET, fmtDateLong, courtName, fmtPts, MAX_BALLS_PER_DAY, BALLS_PER_BONUS } from '../lib/rules';
+
+  function render() {
+    const s = getState();
+    const r = s.club.rules;
+    const m = monthlyMatches(s);
+    const shown = Math.min(m, RECURRENCE_TARGET);
+    $('#rec-label')!.textContent = `${shown} de ${RECURRENCE_TARGET}`;
+    $('#rec-bar')!.style.width = `${(shown / RECURRENCE_TARGET) * 100}%`;
+    $('#rec-prog')!.setAttribute('aria-valuenow', String(shown));
+    $('#rec-bonus')!.textContent = `+${r.recurrencia} pts`;
+    const lv = levelInfo(s.lifetime);
+    $('#lvl-text')!.textContent = lv.next ? `Te faltan ${fmtPts(lv.missing)} pts para ${lv.next}` : 'Nivel máximo alcanzado';
+    $('#lvl-pct')!.textContent = `${Math.round(lv.progress)} %`;
+    $('#lvl-bar')!.style.width = `${lv.progress}%`;
+    $('#lvl-prog')!.setAttribute('aria-valuenow', String(Math.round(lv.progress)));
+    $('#eco-pts')!.textContent = `+${r.reciclaje} pts`;
+    $('#max-pts')!.textContent = `+${r.boostActive ? r.valleBoost : r.valle}`;
+    const can = REWARDS.filter((x) => s.points >= x.cost).length;
+    $('#afford')!.textContent = can ? `Hoy alcanzas ${can} de ${REWARDS.length}` : 'Suma puntos para tu primer canje';
+
+    $('#rules-list')!.innerHTML = [
+      ['bolt', `Horario valle (lun–vie 09:00–16:00): +${r.boostActive ? r.valleBoost : r.valle} pts`],
+      ['flame', `Horario punta: +${r.punta} pts`],
+      ['trophy', `3 partidos en el mes: +${r.recurrencia} pts`],
+      ['leaf', `3 pelotas recicladas: +${r.reciclaje} pts`],
+    ].map(([i, t]) => `<li class="flex items-center gap-2.5">${icon(i, 'size-4 text-pitch')}${esc(t)}</li>`).join('');
+
+    const next = activeBookings(s).filter((b) => b.status === 'pendiente' && bookingStart(b).getTime() > Date.now() - 2 * 3600000)
+      .sort((a, b) => bookingStart(a).getTime() - bookingStart(b).getTime())[0];
+    const box = $('#next')!;
+    if (next) {
+      box.classList.remove('hidden');
+      box.innerHTML = `<div class="card border-sun bg-sun/25"><h2 id="next-h" class="text-sm font-extrabold">Tu próximo partido</h2>
+        <p class="mt-1 text-base font-extrabold">${esc(courtName(next.court))}, ${esc(fmtDateLong(next.date))}</p>
+        <p class="text-sm muted tnum">${next.start}–${next.end} h · ${fmtPts(next.pts)} pts al validar</p>
+        <button type="button" data-action="show-qr" data-id="${next.id}" class="btn-navy mt-3 w-full">${icon('qr', 'size-4')} Mostrar mi QR en recepción</button></div>`;
+    } else box.classList.add('hidden');
+
+    const rec = s.history.slice(0, 4);
+    $('#recent')!.innerHTML = rec.length ? rec.map(entryRow).join('')
+      : `<li class="card text-center text-sm muted">Aún no hay movimientos. <a class="font-bold underline" href="/reservar/">Reserva tu primera cancha</a> para empezar a sumar.</li>`;
+  }
+
+  boot({ render });
+
+  onAction(document, (a, el) => {
+    if (a === 'show-qr') {
+      const b = getState().bookings.find((x) => x.id === el.dataset.id);
+      if (b) qrSheet('Tu reserva', b.code, `${courtName(b.court)}, ${fmtDateLong(b.date)}, ${b.start} h. Muéstralo en recepción para sumar tus puntos.`, `EC|B|${b.code}`);
+    }
+  });
+
+  $('#btn-recycle')!.addEventListener('click', () => {
+    const s = getState();
+    const left = MAX_BALLS_PER_DAY - ballsToday(s);
+    if (left < BALLS_PER_BONUS) { toast(`Hoy ya reciclaste el máximo (${MAX_BALLS_PER_DAY} pelotas). Vuelve mañana.`, 'error'); return; }
+    const opts = [3, 6, 9].filter((n) => n <= left);
+    openSheet('Punto limpio de pelotas', `
+      <div class="space-y-4">
+        <div class="on-dark court-lines relative grid place-items-center overflow-hidden rounded-2xl bg-navy py-8 text-mist">
+          <div class="relative grid size-28 place-items-center rounded-2xl border-2 border-dashed border-sun" aria-hidden="true"><span class="absolute inset-x-0 h-0.5 bg-sun/90 motion-safe:animate-[scan_1.6s_ease-in-out_infinite]"></span>${icon('qr', 'size-14 text-sun')}</div>
+          <p class="relative mt-3 text-xs font-semibold text-mist/85">Simulación: apunta al QR del tótem de Los Domos</p>
+        </div>
+        <fieldset><legend class="label">¿Cuántas pelotas depositaste?</legend>
+          <div class="flex gap-2" id="balls-opts">${opts.map((n, i) => `<button type="button" class="chip flex-1 justify-center" data-n="${n}" aria-pressed="${i === 0}">${n} pelotas</button>`).join('')}</div>
+        </fieldset>
+        <button id="scan-ok" type="button" class="btn-pitch w-full">Validar QR del tótem</button>
+        <p class="text-center text-xs muted">Máximo ${MAX_BALLS_PER_DAY} pelotas por día. Hoy te quedan ${left}.</p>
+      </div>`, (root, close) => {
+      let n = opts[0];
+      root.querySelectorAll<HTMLElement>('[data-n]').forEach((b) => b.addEventListener('click', () => {
+        n = Number(b.dataset.n); root.querySelectorAll('[data-n]').forEach((x) => x.setAttribute('aria-pressed', String(x === b)));
+      }));
+      root.querySelector('#scan-ok')!.addEventListener('click', () => {
+        const res = recycleBalls(n); close(); toast(res.msg, res.ok ? 'ok' : 'error');
+      });
+    });
+  });
+</script>
+
+<style is:global>
+  @keyframes scan { 0%, 100% { top: 10%; } 50% { top: 88%; } }
+</style>

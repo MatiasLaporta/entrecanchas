@@ -1,0 +1,151 @@
+---
+import AppLayout from '../layouts/AppLayout.astro';
+---
+<AppLayout title="Reservar" active="reservar">
+  <div class="space-y-4">
+    <div>
+      <h1 class="text-xl font-extrabold tracking-tight">Reservar cancha</h1>
+      <p class="mt-1 text-sm muted">Juega de lunes a viernes entre 09:00 y 16:00 h y gana <strong id="valle-pts">250</strong> puntos por partido, más del doble que en horario punta.</p>
+    </div>
+
+    <div class="flex gap-2" role="group" aria-label="Deporte" id="sports">
+      <button type="button" class="chip flex-1 justify-center" data-sport="Pádel">Pádel · 4 canchas</button>
+      <button type="button" class="chip flex-1 justify-center" data-sport="Tenis">Tenis · 2 canchas</button>
+    </div>
+
+    <div>
+      <h2 class="label" id="date-h">Elige el día</h2>
+      <div id="dates" class="-mx-5 flex snap-x gap-2 overflow-x-auto px-5 pb-2" role="group" aria-labelledby="date-h"></div>
+    </div>
+
+    <p id="day-note" class="rounded-xl bg-sun/35 px-3.5 py-2.5 text-sm font-semibold"></p>
+
+    <div id="slots" class="space-y-5" aria-live="polite"></div>
+  </div>
+</AppLayout>
+
+<script>
+  import { getState, activeBookings, book, isCourtFree, isSlotPast, pointsFor, voucherExpired } from '../lib/store';
+  import { $, boot, esc, openSheet, qrSheet, toast } from '../lib/ui';
+  import { icon } from '../lib/icons';
+  import { COURTS, TARIFF, clp, dateKey, dayShort, fmtDateLong, fmtPts, isWeekend, parseDate, slotsFor, type Sport } from '../lib/rules';
+
+  const DAYS = 14;
+  const saved = sessionStorage.getItem('ec:res');
+  const init = saved ? JSON.parse(saved) : {};
+  let sport: Sport = init.sport ?? getState().profile?.sport ?? 'Pádel';
+  let date: string = init.date ?? dateKey(new Date());
+  const persist = () => sessionStorage.setItem('ec:res', JSON.stringify({ sport, date }));
+
+  function dateList() {
+    const out: string[] = [];
+    for (let i = 0; i < DAYS; i++) out.push(dateKey(new Date(Date.now() + i * 86400000)));
+    return out;
+  }
+
+  function render() {
+    const s = getState();
+    const days = dateList();
+    if (!days.includes(date)) date = days[0];
+    const boost = s.club.rules.boostActive;
+    $('#valle-pts')!.textContent = String(boost ? s.club.rules.valleBoost : s.club.rules.valle);
+    document.querySelectorAll<HTMLElement>('#sports [data-sport]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.sport === sport)));
+
+    $('#dates')!.innerHTML = days.map((d) => {
+      const dt = parseDate(d);
+      const sel = d === date;
+      const valle = !isWeekend(d);
+      return `<button type="button" data-date="${d}" aria-pressed="${sel}" aria-label="${esc(fmtDateLong(d))}" class="relative flex min-h-16 w-14 shrink-0 snap-start flex-col items-center justify-center rounded-2xl border text-center transition ${sel ? 'border-navy bg-navy text-mist' : 'border-line bg-white'}">
+        <span class="text-[11px] font-semibold ${sel ? 'text-sun' : 'muted'}">${dayShort(d)}</span><span class="text-lg font-extrabold leading-tight tnum">${dt.getDate()}</span>
+        ${valle ? `<span class="mt-0.5 size-1.5 rounded-full ${sel ? 'bg-sun' : 'bg-pitch'}" title="Tiene horario valle"></span>` : '<span class="mt-0.5 size-1.5"></span>'}</button>`;
+    }).join('');
+
+    $('#day-note')!.innerHTML = isWeekend(date)
+      ? 'Fin de semana: todos los bloques son de horario punta. Para ganar más puntos, juega de lunes a viernes de día.'
+      : `${fmtDateLong(date)}: los bloques de la mañana y mediodía son <strong>horario valle</strong> y dan más puntos.`;
+
+    const courts = COURTS[sport];
+    const mine = activeBookings(s);
+    const groups: Record<string, string[]> = { valle: [], punta: [] };
+    slotsFor(date).forEach((slot) => {
+      if (isSlotPast(date, slot.start)) return;
+      const free = courts.filter((c) => isCourtFree(date, slot.start, c.id, slot.tier, s));
+      const booked = mine.find((b) => b.date === date && b.start === slot.start);
+      const pts = pointsFor(slot.tier, s.club.rules);
+      const valle = slot.tier === 'valle';
+      let action: string;
+      if (booked) action = `<span class="badge bg-pitch/15 text-pitch">${icon('check', 'size-3.5')} Reservado por ti</span>`;
+      else if (!free.length) action = `<span class="badge bg-slate-200 text-navy/70">Completo</span>`;
+      else action = `<button type="button" data-slot="${slot.start}" class="btn-navy min-h-11 px-4">Elegir</button>`;
+      groups[slot.tier].push(`<li class="flex items-center justify-between gap-3 rounded-2xl border bg-white p-3.5 ${valle && free.length ? 'border-pitch/60' : 'border-line'}">
+        <div class="min-w-0">
+          <span class="badge ${valle ? 'bg-sun text-navy' : 'bg-shell text-navy'}">+${fmtPts(pts)} pts</span>
+          <p class="mt-1 text-base font-extrabold tnum">${slot.start} – ${slot.end} h</p>
+          <p class="text-xs muted">${free.length ? `${free.length} de ${courts.length} canchas libres` : 'Sin canchas libres'} · ${clp(TARIFF[slot.tier])}</p>
+        </div>${action}</li>`);
+    });
+    const section = (title: string, sub: string, items: string[]) => items.length
+      ? `<section><h2 class="text-sm font-extrabold">${title}</h2><p class="mb-2 text-xs muted">${sub}</p><ul class="space-y-2.5">${items.join('')}</ul></section>` : '';
+    const html = section('Horario valle', `Tarifa ${clp(TARIFF.valle)}${boost ? ' · Doble Bono Valle activo' : ''}`, groups.valle) + section('Horario punta', `Tarifa ${clp(TARIFF.punta)}`, groups.punta);
+    $('#slots')!.innerHTML = html || `<p class="card text-center text-sm muted">Ya no quedan horarios para este día. Prueba con otro día.</p>`;
+  }
+
+  boot({ render });
+
+  $('#sports')!.addEventListener('click', (e) => {
+    const b = (e.target as HTMLElement).closest<HTMLElement>('[data-sport]');
+    if (b) { sport = b.dataset.sport as Sport; persist(); render(); }
+  });
+  $('#dates')!.addEventListener('click', (e) => {
+    const b = (e.target as HTMLElement).closest<HTMLElement>('[data-date]');
+    if (b) { date = b.dataset.date!; persist(); render(); $('#dates [aria-pressed="true"]')?.scrollIntoView({ inline: 'center', block: 'nearest' }); }
+  });
+  $('#slots')!.addEventListener('click', (e) => {
+    const b = (e.target as HTMLElement).closest<HTMLElement>('[data-slot]');
+    if (b) openPicker(b.dataset.slot!);
+  });
+
+  function openPicker(start: string) {
+    const s = getState();
+    const slot = slotsFor(date).find((x) => x.start === start)!;
+    const courts = COURTS[sport];
+    const pts = pointsFor(slot.tier, s.club.rules);
+    const canDiscount = slot.tier === 'valle' && !isWeekend(date);
+    const vouchers = canDiscount ? s.vouchers.filter((v) => v.status === 'activo' && v.rewardId === 1 && !voucherExpired(v)) : [];
+    const firstFree = courts.find((c) => isCourtFree(date, start, c.id, slot.tier, s));
+    let court = firstFree?.id ?? '';
+    let useV = false;
+    const price = () => TARIFF[slot.tier] - (useV ? 2500 : 0);
+
+    openSheet('Confirmar reserva', `
+      <div class="space-y-4">
+        <div class="rounded-2xl bg-navy p-4 text-mist on-dark"><p class="text-sm text-mist/80">${esc(fmtDateLong(date))}</p>
+          <p class="text-2xl font-extrabold tnum">${slot.start} – ${slot.end} h</p>
+          <p class="mt-1 text-sm"><span class="font-bold text-sun">+${fmtPts(pts)} pts</span> cuando recepción valide tu QR</p></div>
+        <fieldset><legend class="label">Elige tu cancha</legend>
+          <div class="grid grid-cols-2 gap-2" id="court-opts">${courts.map((c) => {
+            const free = isCourtFree(date, start, c.id, slot.tier, s);
+            return `<button type="button" data-court="${c.id}" ${free ? '' : 'disabled'} aria-pressed="${c.id === court}" class="chip min-h-12 justify-center text-sm disabled:cursor-not-allowed disabled:bg-shell disabled:text-navy/50 disabled:line-through">${esc(c.name)}${free ? '' : ' (ocupada)'}</button>`; }).join('')}</div>
+        </fieldset>
+        ${vouchers.length ? `<label class="flex cursor-pointer items-start gap-3 rounded-xl border border-pitch/50 bg-white p-3 text-sm"><input id="use-v" type="checkbox" class="mt-0.5 size-5 accent-[#2e7d32]"><span><strong>Usar tu cupón de $2.500</strong><br><span class="muted">Código ${esc(vouchers[0].code)}. Se descuenta del total.</span></span></label>` : canDiscount ? '' : ''}
+        <div class="flex items-center justify-between rounded-xl bg-white px-4 py-3"><span class="text-sm font-semibold">Total a pagar en el club</span><strong id="total" class="text-xl font-extrabold tnum">${clp(price())}</strong></div>
+        <p class="text-xs muted">Puedes cancelar sin costo hasta 2 horas antes. Si no llegas, no se acreditan puntos.</p>
+        <button id="confirm" type="button" class="btn-pitch w-full py-3.5 text-[15px]">Confirmar reserva</button>
+      </div>`, (root, close) => {
+      const confirm = root.querySelector<HTMLButtonElement>('#confirm')!;
+      root.querySelectorAll<HTMLElement>('[data-court]').forEach((b) => b.addEventListener('click', () => {
+        court = b.dataset.court!; root.querySelectorAll('[data-court]').forEach((x) => x.setAttribute('aria-pressed', String(x === b))); confirm.disabled = !court;
+      }));
+      root.querySelector<HTMLInputElement>('#use-v')?.addEventListener('change', (e) => { useV = (e.target as HTMLInputElement).checked; root.querySelector('#total')!.textContent = clp(price()); });
+      confirm.disabled = !court;
+      confirm.addEventListener('click', () => {
+        confirm.disabled = true;
+        const res = book({ date, start, sport, court, voucherId: useV ? vouchers[0].id : undefined });
+        if (!res.ok) { toast(res.msg, 'error'); close(); return; }
+        const b = res.data!;
+        close();
+        qrSheet('¡Reserva confirmada!', b.code, `Muestra este QR en recepción al llegar y sumarás +${fmtPts(b.pts)} puntos.`, `EC|B|${b.code}`);
+      });
+    });
+  }
+</script>
