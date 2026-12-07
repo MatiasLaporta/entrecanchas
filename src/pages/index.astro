@@ -63,14 +63,14 @@ import { icon } from '../lib/icons';
       </a>
     </div>
   </div>
-<p class="mt-6 text-center text-[11px] muted"><button type="button" id="reset-demo" class="underline underline-offset-2">Restablecer datos demo</button></p>
+<p class="mt-6 text-center text-[11px] muted"><button type="button" id="reset-demo" class="underline underline-offset-2">Restablecer datos demo</button> · <button type="button" id="start-tour" class="underline underline-offset-2">Iniciar Tour Demo (5 pasos)</button></p>
 </AppLayout>
 
 <script>
-  import { getState, login, register, resetAll, resetDemo } from '../lib/store';
-  import { $, boot, openSheet, toast, fillHeader, esc } from '../lib/ui';
+  import { getState, login, resetAll, resetDemo, register } from '../lib/store';
+  import { $, boot, openSheet, toast, startTour } from '../lib/ui';
   import { icon } from '../lib/icons';
-  import { clp, ptsToClp, fmtPts } from '../lib/rules';
+  import { clp, ptsToClp } from '../lib/rules';
 
   function renderRules() {
     const r = getState().club.rules;
@@ -121,6 +121,11 @@ import { icon } from '../lib/icons';
       <p>Cumplimos la Ley N.° 21.719: puedes <strong>descargar</strong> tus datos o <strong>borrarlos</strong> cuando quieras desde tu perfil.</p>
       <button type="button" class="btn-navy w-full" id="privacy-ok">Entendido</button>
     </div>`, (_r, close) => $('#privacy-ok')!.addEventListener('click', close)));
+
+  $('#start-tour')!.addEventListener('click', () => {
+    if (!getState().profile) resetDemo(); else login();
+    startTour();
+  });
 
   $('#continue')!.addEventListener('click', () => { login(); location.assign('/inicio/'); });
 

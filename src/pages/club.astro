@@ -60,7 +60,7 @@ import { icon } from '../lib/icons';
     getState, kpis, setRules, setStock, blockSlot, unblockSlot, validateBooking, validateVoucher, bookingStart,
     addMemberRole, isClubSession, stockOf, setCookie, scanCode, settlementCsv, settlementFigures, csatAvg,
   } from '../lib/store';
-  import { $, $$, boot, downloadFile, esc, toast, onAction, openScanner } from '../lib/ui';
+  import { $, $$, boot, currentTour, downloadFile, esc, toast, onAction, openScanner } from '../lib/ui';
   import { icon } from '../lib/icons';
   import { courtMapSvg, mapLegend } from '../lib/map';
   import {
@@ -69,8 +69,10 @@ import { icon } from '../lib/icons';
 
   type Tab = 'resumen' | 'recepcion' | 'reglas' | 'operacion';
   let tab: Tab = 'resumen';
+  const tourT = currentTour();
+  if (tourT?.tab) tab = tourT.tab;
   let blockDate = dateKey(new Date());
-  let simOpen = false, simBookings = 80, simTariff = 18000;
+  let simOpen = tourT?.tab === 'resumen',  simBookings = 80, simTariff = 18000;
   const VALLE_PTS_COST = 2500; // 250 pts = $2.500 por reserva en horario valle
 
   function simResults() {
@@ -98,6 +100,46 @@ import { icon } from '../lib/icons';
     }
     return null;
   }
+  const clpK = (n: number) => '$' + Math.round(n / 1000) + ' mil';
+
+  /** Barras: ocupación del bloque valle 09:00–16:00 sin la app frente al piloto con Entre Canchas. */
+  function occupancyCompare(now: number) {
+    const base = BASE.valleNoApp;
+    const W = 340, H = 190, top = 26, bot = 40, max = 40, bw = 86;
+    const y = (v: number) => top + (H - top - bot) * (1 - v / max);
+    const bar = (x: number, v: number, fill: string, label: string) =>
+      `<rect x="${x}" y="${y(v)}" width="${bw}" height="${H - bot - y(v)}" rx="6" fill="${fill}"/><text x="${x + bw / 2}" y="${y(v) - 6}" text-anchor="middle" font-size="14" font-weight="800" fill="#1A2B56">${pct(v)}</text><text x="${x + bw / 2}" y="${H - bot + 16}" text-anchor="middle" font-size="11" font-weight="700" fill="#1A2B56">${label}</text>`;
+    const delta = now - base;
+    return `<svg viewBox="0 0 ${W} ${H}" class="w-full" role="img" aria-label="Ocupación del bloque valle: ${pct(base)} sin la app frente a ${pct(now)} con Entre Canchas, ${delta.toFixed(1).replace('.', ',')} puntos porcentuales más.">
+      <line x1="20" x2="${W - 20}" y1="${H - bot}" y2="${H - bot}" stroke="#1A2B56" stroke-width="1.2"/>
+      ${bar(60, base, '#1A2B56', 'Sin la app')}${bar(194, now, '#2E7D32', 'Con Entre Canchas')}
+      <rect x="${W / 2 - 38}" y="4" width="76" height="20" rx="10" fill="#F3CD74"/><text x="${W / 2}" y="18" text-anchor="middle" font-size="11" font-weight="800" fill="#1A2B56">+${delta.toFixed(1).replace('.', ',')} pp</text>
+      <text x="${W / 2}" y="${H - 6}" text-anchor="middle" font-size="10" fill="#1A2B56">Bloque valle 09:00–16:00 h</text></svg>`;
+  }
+
+  /** Ingreso mensual de la plataforma (8 % de comisión + SaaS) frente a su costo; equilibrio en 80 reservas. */
+  function breakEvenChart(current: number) {
+    const W = 340, H = 200, pl = 48, pr = 12, top = 16, pb = 34, xMax = 160, yMax = 340000;
+    const x = (v: number) => pl + (W - pl - pr) * (v / xMax);
+    const y = (v: number) => top + (H - top - pb) * (1 - v / yMax);
+    const rev = (n: number) => BASE.subscription + n * BASE.avgTariff * COMMISSION;
+    const be = BASE.breakEvenBookings;
+    const pts = [0, xMax].map((n) => `${x(n)},${y(rev(n))}`).join(' ');
+    const cur = Math.min(current, xMax);
+    const yt = [0, 100000, 200000, 300000].map((v) => `<line x1="${pl}" x2="${W - pr}" y1="${y(v)}" y2="${y(v)}" stroke="#1A2B56" stroke-opacity=".15"/><text x="${pl - 5}" y="${y(v) + 3}" text-anchor="end" font-size="10" fill="#1A2B56">${v ? clpK(v) : '$0'}</text>`).join('');
+    const xt = [0, 40, 80, 120, 160].map((v) => `<text x="${x(v)}" y="${H - pb + 14}" text-anchor="middle" font-size="10" fill="#1A2B56">${v}</text>`).join('');
+    return `<svg viewBox="0 0 ${W} ${H}" class="w-full" role="img" aria-label="Ingreso mensual de la plataforma frente al costo de ${clp(BASE.monthlyCost)}: se cruzan en ${be} reservas al mes. Hoy hay ${current}.">
+      ${yt}${xt}
+      <polygon points="${x(0)},${y(0)} ${pts} ${x(xMax)},${y(0)}" fill="#F3CD74" fill-opacity=".35"/>
+      <line x1="${pl}" x2="${W - pr}" y1="${y(BASE.monthlyCost)}" y2="${y(BASE.monthlyCost)}" stroke="#1A2B56" stroke-width="1.8" stroke-dasharray="5 4"/>
+      <text x="${W - pr}" y="${y(BASE.monthlyCost) + 13}" text-anchor="end" font-size="10" font-weight="700" fill="#1A2B56">Costo ${clpK(BASE.monthlyCost)}</text>
+      <polyline points="${pts}" fill="none" stroke="#2E7D32" stroke-width="3" stroke-linecap="round"/>
+      <line x1="${x(be)}" x2="${x(be)}" y1="${top}" y2="${y(0)}" stroke="#2E7D32" stroke-width="1.5" stroke-dasharray="3 3"/>
+      <text x="${x(be) - 4}" y="${top + 10}" text-anchor="end" font-size="10.5" font-weight="800" fill="#2E7D32">Equilibrio: ${be} reservas</text>
+      <circle cx="${x(cur)}" cy="${y(rev(cur))}" r="5.5" fill="#F3CD74" stroke="#1A2B56" stroke-width="2"/>
+      <text x="${W / 2 + 20}" y="${H - 4}" text-anchor="middle" font-size="10" fill="#1A2B56">Reservas por mes (hoy: ${current})</text></svg>`;
+  }
+
   function simulator() {
     return `<details id="sim" class="card lg:col-span-2" ${simOpen ? 'open' : ''}>
       <summary class="min-h-11 cursor-pointer text-sm font-extrabold">Simulador de rentabilidad B2B</summary>
@@ -162,6 +204,10 @@ import { icon } from '../lib/icons';
         <div class="mt-2 h-2.5 overflow-hidden rounded-full bg-shell" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${Math.round(progress)}" aria-label="Avance al punto de equilibrio"><div class="h-full rounded-full bg-pitch" style="width:${progress}%"></div></div>
         <p class="mt-2 text-xs muted">Comisión de ${Math.round(COMMISSION * 100)} % por reserva más ${clp(BASE.subscription)} de suscripción mensual.</p>
       </section>
+      <section class="card" aria-labelledby="occ2-h"><h2 id="occ2-h" class="text-sm font-extrabold">Comparativa de ocupación horaria</h2>
+        <p class="mb-2 text-xs muted">Bloque valle 09:00–16:00 h: línea base sin la app frente al piloto.</p>${occupancyCompare(k.valleOcc)}</section>
+      <section class="card" aria-labelledby="be2-h"><h2 id="be2-h" class="text-sm font-extrabold">Curva de punto de equilibrio</h2>
+        <p class="mb-2 text-xs muted">Ingreso mensual de la plataforma (comisión ${Math.round(COMMISSION * 100)} % + ${clp(BASE.subscription)} de SaaS) frente a su costo. Se cubre desde ${BASE.breakEvenBookings} reservas al mes.</p>${breakEvenChart(k.bookingsMonth)}</section>
       ${simulator()}
       ${settlementCard()}
       <div class="no-print grid gap-2 lg:col-span-2 lg:grid-cols-2">
@@ -268,6 +314,10 @@ import { icon } from '../lib/icons';
   }
 
   boot({ auth: 'none', render });
+  window.addEventListener('ec:tour', (e) => {
+    const t = (e as CustomEvent).detail as { tab?: Tab };
+    if (t.tab) { tab = t.tab; simOpen = t.tab === 'resumen'; render(); window.scrollTo({ top: 0, behavior: 'smooth' }); }
+  });
 
   $('#pin-form')!.addEventListener('submit', (e) => {
     e.preventDefault();

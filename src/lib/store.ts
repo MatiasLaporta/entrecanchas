@@ -526,6 +526,20 @@ export function joinOpenMatch(id: string): Result<number> {
   return ok(`Cupo confirmado con ${m.host}: +${OPEN_MATCH_PTS} pts.`, OPEN_MATCH_PTS);
 }
 
+// ---------- Liga Los Domos (ranking mensual) ----------
+export const LEAGUE_PRIZE = '1 bloque Valle gratis + Tubo de pelotas';
+const LEAGUE_BASE = [
+  { name: 'Camila R.', pts: 1280 }, { name: 'Diego M.', pts: 940 }, { name: 'Sofía P.', pts: 720 }, { name: 'Andrés V.', pts: 560 },
+];
+export interface LeagueRow { name: string; pts: number; me: boolean; pos: number }
+/** Top 5: 4 jugadores simulados + el usuario actual según sus puntos acumulados; se reordena al sumar puntos. */
+export function leaderboard(s = getState()): LeagueRow[] {
+  const rows = LEAGUE_BASE.map((r) => ({ ...r, me: false }));
+  if (s.profile) rows.push({ name: s.profile.name, pts: s.lifetime, me: true });
+  rows.sort((a, b) => b.pts - a.pts || Number(a.me) - Number(b.me));
+  return rows.slice(0, 5).map((r, i) => ({ ...r, pos: i + 1 }));
+}
+
 // ---------- Notificaciones y racha ----------
 export interface Notif { id: string; title: string; text: string; kind: 'info' | 'pending' | 'gain' | 'bonus' }
 export function notifications(s = getState()): Notif[] {

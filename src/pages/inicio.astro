@@ -44,6 +44,12 @@ import { icon } from '../lib/icons';
       </div>
     </section>
 
+    <!-- Ranking mensual -->
+    <details id="league" class="card" aria-labelledby="lg-h">
+      <summary class="min-h-11 cursor-pointer text-sm font-extrabold" id="lg-h">Ranking Mensual · Liga Los Domos</summary>
+      <div id="league-body" class="mt-3 space-y-3"></div>
+    </details>
+
     <!-- Partidos abiertos -->
     <section class="card space-y-3" aria-labelledby="om-h">
       <div><h2 id="om-h" class="text-sm font-extrabold">Partidos abiertos en Los Domos</h2><p class="text-xs muted">Falta 1 para jugar: únete y suma +50 pts al completar la cancha.</p></div>
@@ -91,7 +97,7 @@ import { icon } from '../lib/icons';
 </AppLayout>
 
 <script>
-  import { getState, levelInfo, monthlyMatches, activeBookings, bookingStart, scanCode, ballsToday, RECYCLE_CODE, referralCode, simulateReferral, csatPending, rateCsat, weeklyStreak, openMatchList, joinOpenMatch } from '../lib/store';
+  import { getState, levelInfo, monthlyMatches, activeBookings, bookingStart, scanCode, ballsToday, RECYCLE_CODE, referralCode, simulateReferral, csatPending, rateCsat, weeklyStreak, openMatchList, joinOpenMatch, leaderboard, LEAGUE_PRIZE } from '../lib/store';
   import { $, boot, entryRow, esc, openSheet, qrSheet, qrFullBtn, toast, onAction, openScanner } from '../lib/ui';
   import { icon } from '../lib/icons';
   import { REWARDS, RECURRENCE_TARGET, fmtDateShort, fmtDateLong, courtName, fmtPts, MAX_BALLS_PER_DAY, BALLS_PER_BONUS } from '../lib/rules';
@@ -111,6 +117,12 @@ import { icon } from '../lib/icons';
     $('#lvl-bar')!.style.width = `${lv.progress}%`;
     $('#lvl-prog')!.setAttribute('aria-valuenow', String(Math.round(lv.progress)));
     $('#ref-code')!.textContent = referralCode();
+    const lb = leaderboard(s);
+    const me = lb.find((r) => r.me);
+    const medal = ['bg-sun text-navy', 'bg-shell text-navy', 'bg-shell text-navy', 'bg-shell text-navy', 'bg-shell text-navy'];
+    $('#league-body')!.innerHTML = `<p class="rounded-xl bg-sun px-3 py-2 text-xs font-extrabold text-navy">Premio del mes para el Top 1: ${esc(LEAGUE_PRIZE)}</p>
+      <ol class="space-y-1.5">${lb.map((r) => `<li class="flex items-center gap-3 rounded-xl border p-2.5 ${r.me ? 'border-navy bg-white font-extrabold' : 'border-line bg-white'}"><span class="grid size-7 shrink-0 place-items-center rounded-full text-xs font-extrabold tnum ${medal[r.pos - 1]}">${r.pos}</span><span class="min-w-0 flex-1 truncate text-sm">${esc(r.name)}${r.me ? ' (tú)' : ''}</span><span class="text-sm font-bold tnum">${fmtPts(r.pts)} pts</span></li>`).join('')}</ol>
+      <p class="text-xs muted">${!me ? 'Crea tu cuenta para competir.' : me.pos === 1 ? '¡Vas primero! Sigue sumando para ganar el premio.' : me.pos > 5 ? '' : `Te faltan ${fmtPts(lb[me.pos - 2].pts - me.pts + 1)} pts para subir al puesto ${me.pos - 1}.`}</p>`;
     const st = weeklyStreak(s);
     $('#streak')!.textContent = st ? `Racha: ${st} ${st === 1 ? 'semana seguida' : 'semanas seguidas'}` : 'Racha: juega esta semana';
     $('#open-matches')!.innerHTML = openMatchList(s).map((m) => `<li class="rounded-xl border border-line bg-white p-3">

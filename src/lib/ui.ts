@@ -1,6 +1,6 @@
 import qrcode from 'qrcode-generator';
 import jsQR from 'jsqr';
-import { getState, subscribe, levelInfo, isClubSession, qrPayload, referralCode, notifications, unreadNotifs, markNotifsSeen, type Booking } from './store';
+import { getState, subscribe, levelInfo, isClubSession, qrPayload, referralCode, notifications, unreadNotifs, markNotifsSeen, addMemberRole, type Booking } from './store';
 import { fmtPts, clp, ptsToClp, courtName, fmtDateLong } from './rules';
 import { icon } from './icons';
 
@@ -239,9 +239,23 @@ export function bookingWhatsappUrl(b: Booking): string {
     `Usa mi código de referido ${referralCode()} en Entre Canchas y suma puntos en tu primer partido: ${location.origin}/?ref=${encodeURIComponent(referralCode())}`;
   return `https://wa.me/?text=${encodeURIComponent(text)}`;
 }
-export const shareBtns = (code: string, cls = 'btn-ghost min-h-11 text-xs') =>
-  `<div class="grid grid-cols-2 gap-2"><button type="button" class="${cls}" data-action="ics" data-code="${esc(code)}">Agendar (.ics)</button>`
-  + `<button type="button" class="${cls}" data-action="wa" data-code="${esc(code)}">Enviar a mi partner (WhatsApp)</button></div>`;
+/** Cuota por jugador: tarifa ÷ 4 en Pádel, ÷ 2 en Tenis. */
+export const splitParts = (b: Pick<Booking, 'sport'>) => (b.sport === 'Pádel' ? 4 : 2);
+export const splitAmount = (b: Pick<Booking, 'sport' | 'price'>) => Math.round(b.price / splitParts(b));
+export const splitLine = (b: Booking) => `<p class="rounded-xl bg-sun/40 px-3 py-2 text-center text-xs font-bold tnum">Cuota por jugador (${splitParts(b)}): ${clp(splitAmount(b))} c/u</p>`;
+export function splitWhatsappUrl(b: Booking): string {
+  const code = referralCode();
+  const text = `¡Hola! Reservé ${courtName(b.court)} en Club Los Domos (Lampa) el ${fmtDateLong(b.date)} a las ${b.start} h. `
+    + `La cuota por persona es ${clp(splitAmount(b))} (${clp(b.price)} entre ${splitParts(b)} jugadores). Transfiérela y listo. `
+    + `Súmate a Entre Canchas con mi código ${code} y gana puntos por jugar: ${location.origin}/?ref=${encodeURIComponent(code)}`;
+  return `https://wa.me/?text=${encodeURIComponent(text)}`;
+}
+export const shareBtns = (code: string, cls = 'btn-ghost min-h-11 text-xs') => {
+  const b = getState().bookings.find((x) => x.code === code);
+  return `<div class="space-y-2">${b ? splitLine(b) : ''}<div class="grid grid-cols-2 gap-2"><button type="button" class="${cls}" data-action="ics" data-code="${esc(code)}">Agendar (.ics)</button>`
+    + `<button type="button" class="${cls}" data-action="wa" data-code="${esc(code)}">Enviar a mi partner (WhatsApp)</button></div>`
+    + `<button type="button" class="${cls} w-full" data-action="split" data-code="${esc(code)}">Cobrar cuota por WhatsApp</button></div>`;
+};
 
 /** El QR codifica un payload firmado (reserva/cupón) o el código del tótem; en pantalla se ve el código corto. */
 export function qrSheet(title: string, code: string, subtitle: string, extra = '') {
@@ -330,6 +344,60 @@ function initBell() {
   document.addEventListener('keydown', (e) => { if (e.key === 'Escape') close(); });
 }
 
+// ---------- Tour demo guiado (5 pasos) ----------
+interface TourStep { title: string; path: string; line: string; tab?: 'resumen' | 'recepcion'; club?: boolean; anchor?: string }
+export const TOUR: TourStep[] = [
+  { title: 'Onboarding y Bono', path: '/inicio/', line: 'Registro con consentimiento y bono de bienvenida: el club capta datos propios de cada jugador desde el primer día, sin costo de adquisición.' },
+  { title: 'Mapa Valle +250 pts', path: '/reservar/', line: 'El plano empuja la demanda al horario valle (+250 pts frente a +100): meta de +15 % de ocupación entre 09:00 y 16:00.' },
+  { title: 'Partidos Abiertos', path: '/inicio/', anchor: 'om-h', line: 'Completar la cancha de 4 llena bloques a medias y trae jugadores nuevos al club, con más ingreso por bloque.' },
+  { title: 'Validación QR Club', path: '/club/', tab: 'recepcion', club: true, line: 'Los puntos solo se acreditan al validar el QR en recepción: se eliminan los no-show y el club controla cada canje.' },
+  { title: 'Simulador B2B y Gráficos', path: '/club/', tab: 'resumen', club: true, line: 'Con 80 reservas/mes la plataforma cubre sus costos; sobre eso cada reserva aporta ~$1.760 de comisión (8 % de $22.000).' },
+];
+const TOUR_KEY = 'ec:tour';
+export const tourStep = (): number => { const n = Number(sessionStorage.getItem(TOUR_KEY)); return n >= 1 && n <= TOUR.length ? n : 0; };
+export function currentTour(): TourStep | null { const n = tourStep(); return n ? TOUR[n - 1] : null; }
+export function startTour() { goTour(1); }
+function goTour(n: number) {
+  const t = TOUR[n - 1];
+  sessionStorage.setItem(TOUR_KEY, String(n));
+  if (t.club) addMemberRole('club');
+  if (location.pathname === t.path) {
+    window.dispatchEvent(new CustomEvent('ec:tour', { detail: t }));
+    renderTour();
+    if (t.anchor) document.getElementById(t.anchor)?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    else window.scrollTo({ top: 0, behavior: 'smooth' });
+  } else location.assign(t.path + (t.anchor ? `#${t.anchor}` : ''));
+}
+function endTour() { sessionStorage.removeItem(TOUR_KEY); renderTour(); }
+function renderTour() {
+  const bar = $('#tour-bar');
+  if (!bar) return;
+  const n = tourStep();
+  if (!n) { bar.classList.add('hidden'); bar.innerHTML = ''; return; }
+  const t = TOUR[n - 1];
+  bar.classList.remove('hidden');
+  bar.innerHTML = `<div class="flex items-start justify-between gap-2"><p class="text-xs font-extrabold text-sun">Tour demo · paso ${n} de ${TOUR.length}: ${esc(t.title)}</p>
+      <button type="button" data-tour="end" class="-m-2 grid size-11 place-items-center rounded-full" aria-label="Cerrar tour">${icon('x', 'size-4')}</button></div>
+    <p class="mt-0.5 text-xs leading-snug text-mist/90">${esc(t.line)}</p>
+    <div class="mt-2 grid grid-cols-2 gap-2"><button type="button" data-tour="prev" class="btn-ghost min-h-11 text-xs" ${n === 1 ? 'disabled' : ''}>Anterior</button>
+      <button type="button" data-tour="next" class="btn-sun min-h-11 text-xs">${n === TOUR.length ? 'Finalizar' : 'Siguiente'}</button></div>`;
+}
+function initTour() {
+  const bar = $('#tour-bar');
+  if (!bar) return;
+  bar.addEventListener('click', (e) => {
+    const b = (e.target as HTMLElement).closest<HTMLElement>('[data-tour]');
+    if (!b || (b as HTMLButtonElement).disabled) return;
+    const n = tourStep();
+    if (b.dataset.tour === 'end') endTour();
+    else if (b.dataset.tour === 'prev') goTour(n - 1);
+    else if (n >= TOUR.length) endTour(); else goTour(n + 1);
+  });
+  renderTour();
+  const t = currentTour();
+  if (t?.anchor && location.pathname === t.path) setTimeout(() => document.getElementById(t.anchor!)?.scrollIntoView({ block: 'center' }), 200);
+}
+
 interface BootOpts { auth?: 'player' | 'none' | 'club'; render: () => void }
 /** Arranque común: control de acceso, cabecera, diálogo y re-render al cambiar el estado. */
 export function boot({ auth = 'player', render }: BootOpts) {
@@ -344,6 +412,7 @@ export function boot({ auth = 'player', render }: BootOpts) {
   $('#sheet-close')?.addEventListener('click', () => d?.close());
 
   initBell();
+  initTour();
   const run = () => { fillHeader(); render(); };
   run();
   subscribe(run);
@@ -376,13 +445,14 @@ export const entryRow = (h: { title: string; desc: string; pts: number; kind: st
 
 if (typeof document !== 'undefined') {
   document.addEventListener('click', (e) => {
-    const t = (e.target as HTMLElement).closest<HTMLElement>('[data-action="qr-full"],[data-action="ics"],[data-action="wa"]');
+    const t = (e.target as HTMLElement).closest<HTMLElement>('[data-action="qr-full"],[data-action="ics"],[data-action="wa"],[data-action="split"]');
     const code = t?.dataset.code;
     if (!t || !code) return;
     if (t.dataset.action === 'qr-full') { qrFullscreen(code); return; }
     const b = getState().bookings.find((x) => x.code === code);
     if (!b) return;
     if (t.dataset.action === 'ics') { downloadFile(`partido-${b.code}.ics`, bookingIcs(b), 'text/calendar;charset=utf-8'); toast('Descargamos el evento para tu calendario.'); }
+    else if (t.dataset.action === 'split') window.open(splitWhatsappUrl(b), '_blank', 'noopener');
     else window.open(bookingWhatsappUrl(b), '_blank', 'noopener');
   });
 }

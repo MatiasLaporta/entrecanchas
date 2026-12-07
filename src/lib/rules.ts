@@ -49,6 +49,7 @@ export const BASE = {
   balls: 165,
   ballsGoal: 150,
   breakEvenBookings: 80,
+  valleNoApp: 13.9, // ocupación del bloque valle 09:00–16:00 sin la app
   monthlyCost: 185000,
   subscription: 45000,
   avgTariff: 22000,
