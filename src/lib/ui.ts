@@ -1,7 +1,7 @@
 import qrcode from 'qrcode-generator';
 import jsQR from 'jsqr';
-import { getState, subscribe, levelInfo, isClubSession, qrPayload } from './store';
-import { fmtPts, clp, ptsToClp } from './rules';
+import { getState, subscribe, levelInfo, isClubSession, qrPayload, referralCode, type Booking } from './store';
+import { fmtPts, clp, ptsToClp, courtName, fmtDateLong } from './rules';
 import { icon } from './icons';
 
 export const $ = <T extends HTMLElement = HTMLElement>(sel: string, root: ParentNode = document) => root.querySelector<T>(sel);
@@ -214,13 +214,42 @@ export function qrFullscreen(code: string) {
 export const qrFullBtn = (code: string, cls = 'btn-ghost min-h-11 text-xs') =>
   `<button type="button" class="${cls}" data-action="qr-full" data-code="${esc(code)}">${icon('qr', 'size-4')} Ver QR en pantalla completa</button>`;
 
+// ---------- Agendar (.ics) y compartir por WhatsApp ----------
+const LOCATION = 'Club de Pádel y Tenis Los Domos, Lampa';
+const icsEsc = (t: string) => t.replace(/\\/g, '\\\\').replace(/[,;]/g, (c) => '\\' + c).replace(/\r?\n/g, '\\n');
+const icsFold = (l: string) => l.replace(/(.{70})(?=.)/g, '$1\r\n ');
+const icsLocal = (date: string, time: string) => date.replace(/-/g, '') + 'T' + time.replace(':', '') + '00';
+
+export function bookingIcs(b: Booking): string {
+  const stamp = new Date().toISOString().replace(/[-:]/g, '').replace(/\.\d+/, '');
+  const lines = [
+    'BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//Entre Canchas//Club Los Domos//ES', 'CALSCALE:GREGORIAN', 'METHOD:PUBLISH',
+    'BEGIN:VEVENT', `UID:${b.code}-${b.id}@entrecanchas.matiaslaporta.com`, `DTSTAMP:${stamp}`,
+    `DTSTART:${icsLocal(b.date, b.start)}`, `DTEND:${icsLocal(b.date, b.end)}`,
+    `SUMMARY:${icsEsc(`Partido en Club Los Domos - ${courtName(b.court)}`)}`,
+    `LOCATION:${icsEsc(LOCATION)}`,
+    `DESCRIPTION:${icsEsc(`Muestra el código #${b.code} en recepción para validar tu asistencia y sumar ${b.pts} puntos.`)}`,
+    'BEGIN:VALARM', 'ACTION:DISPLAY', 'DESCRIPTION:Tu partido empieza en 1 hora', 'TRIGGER:-PT1H', 'END:VALARM',
+    'END:VEVENT', 'END:VCALENDAR',
+  ];
+  return lines.map(icsFold).join('\r\n') + '\r\n';
+}
+export function bookingWhatsappUrl(b: Booking): string {
+  const text = `¡Juguemos en Club Los Domos, Lampa! ${fmtDateLong(b.date)}, ${b.start}–${b.end} h, ${courtName(b.court)}. ` +
+    `Usa mi código de referido ${referralCode()} en Entre Canchas y suma puntos en tu primer partido: ${location.origin}/?ref=${encodeURIComponent(referralCode())}`;
+  return `https://wa.me/?text=${encodeURIComponent(text)}`;
+}
+export const shareBtns = (code: string, cls = 'btn-ghost min-h-11 text-xs') =>
+  `<div class="grid grid-cols-2 gap-2"><button type="button" class="${cls}" data-action="ics" data-code="${esc(code)}">Agendar (.ics)</button>`
+  + `<button type="button" class="${cls}" data-action="wa" data-code="${esc(code)}">Enviar a mi partner (WhatsApp)</button></div>`;
+
 /** El QR codifica un payload firmado (reserva/cupón) o el código del tótem; en pantalla se ve el código corto. */
-export function qrSheet(title: string, code: string, subtitle: string) {
+export function qrSheet(title: string, code: string, subtitle: string, extra = '') {
   openSheet(title, `
     <div class="mx-auto w-56 rounded-2xl border border-line bg-white p-3">${qrSvg(qrPayload(code))}</div>
     <p class="mt-3 text-center text-2xl font-extrabold tracking-wider tnum">${esc(code)}</p>
     <p class="mx-auto mt-1 max-w-xs text-center text-sm muted">${esc(subtitle)}</p>
-    <div class="mt-3 grid">${qrFullBtn(code, 'btn-navy min-h-11')}</div>
+    <div class="mt-3 grid gap-2">${qrFullBtn(code, 'btn-navy min-h-11')}${extra}</div>
     <p class="mx-auto mt-3 max-w-xs rounded-xl bg-sun/40 px-3 py-2 text-center text-xs font-semibold">Si falla la lectura, recepción puede registrar este código a mano. Tus puntos se acreditan igual.</p>
   `);
 }
@@ -286,7 +315,13 @@ export const entryRow = (h: { title: string; desc: string; pts: number; kind: st
 
 if (typeof document !== 'undefined') {
   document.addEventListener('click', (e) => {
-    const el = (e.target as HTMLElement).closest<HTMLElement>('[data-action="qr-full"]');
-    if (el?.dataset.code) qrFullscreen(el.dataset.code);
+    const t = (e.target as HTMLElement).closest<HTMLElement>('[data-action="qr-full"],[data-action="ics"],[data-action="wa"]');
+    const code = t?.dataset.code;
+    if (!t || !code) return;
+    if (t.dataset.action === 'qr-full') { qrFullscreen(code); return; }
+    const b = getState().bookings.find((x) => x.code === code);
+    if (!b) return;
+    if (t.dataset.action === 'ics') { downloadFile(`partido-${b.code}.ics`, bookingIcs(b), 'text/calendar;charset=utf-8'); toast('Descargamos el evento para tu calendario.'); }
+    else window.open(bookingWhatsappUrl(b), '_blank', 'noopener');
   });
 }

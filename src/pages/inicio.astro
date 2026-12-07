@@ -41,6 +41,9 @@ import { icon } from '../lib/icons';
       </div>
     </section>
 
+    <!-- Encuesta CSAT -->
+    <section id="csat" class="card hidden space-y-2 border-sun" aria-labelledby="csat-h"></section>
+
     <!-- Referidos -->
     <section class="card space-y-2" aria-labelledby="ref-h">
       <h2 id="ref-h" class="text-sm font-extrabold">Invita a tu partner</h2>
@@ -79,7 +82,7 @@ import { icon } from '../lib/icons';
 </AppLayout>
 
 <script>
-  import { getState, levelInfo, monthlyMatches, activeBookings, bookingStart, scanCode, ballsToday, RECYCLE_CODE, referralCode, simulateReferral } from '../lib/store';
+  import { getState, levelInfo, monthlyMatches, activeBookings, bookingStart, scanCode, ballsToday, RECYCLE_CODE, referralCode, simulateReferral, csatPending, rateCsat } from '../lib/store';
   import { $, boot, entryRow, esc, openSheet, qrSheet, qrFullBtn, toast, onAction, openScanner } from '../lib/ui';
   import { icon } from '../lib/icons';
   import { REWARDS, RECURRENCE_TARGET, fmtDateLong, courtName, fmtPts, MAX_BALLS_PER_DAY, BALLS_PER_BONUS } from '../lib/rules';
@@ -99,6 +102,13 @@ import { icon } from '../lib/icons';
     $('#lvl-bar')!.style.width = `${lv.progress}%`;
     $('#lvl-prog')!.setAttribute('aria-valuenow', String(Math.round(lv.progress)));
     $('#ref-code')!.textContent = referralCode();
+    const cs = $('#csat')!;
+    cs.classList.toggle('hidden', !csatPending(s));
+    if (csatPending(s) && !cs.firstChild) {
+      cs.innerHTML = `<h2 id="csat-h" class="text-sm font-extrabold">Validación piloto: ¿Qué tan fácil fue usar Entre Canchas?</h2>
+        <div class="grid grid-cols-5 gap-1.5" role="group" aria-label="Calificación de 1 a 5">${[1, 2, 3, 4, 5].map((n) => `<button type="button" data-action="csat" data-n="${n}" class="btn-ghost min-h-11 !px-0 text-sm font-extrabold" aria-label="${n} de 5">${n} ★</button>`).join('')}</div>
+        <p class="text-[11px] muted">1 = muy difícil · 5 = muy fácil</p>`;
+    }
     $('#eco-pts')!.textContent = `+${r.reciclaje} pts`;
     $('#max-pts')!.textContent = `+${r.boostActive ? r.valleBoost : r.valle}`;
     const can = REWARDS.filter((x) => s.points >= x.cost).length;
@@ -130,6 +140,7 @@ import { icon } from '../lib/icons';
   boot({ render });
 
   onAction(document, (a, el) => {
+    if (a === 'csat') { const r = rateCsat(Number(el.dataset.n)); toast(r.msg, r.ok ? 'ok' : 'error'); }
     if (a === 'show-qr') {
       const b = getState().bookings.find((x) => x.id === el.dataset.id);
       if (b) qrSheet('Tu reserva', b.code, `${courtName(b.court)}, ${fmtDateLong(b.date)}, ${b.start} h. Muéstralo en recepción para sumar tus puntos.`);

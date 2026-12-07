@@ -26,7 +26,7 @@ import AppLayout from '../layouts/AppLayout.astro';
 
 <script>
   import { getState, cancelBooking, canCancel, bookingStart, validateBooking } from '../lib/store';
-  import { $, $$, boot, entryRow, esc, openSheet, qrSheet, qrFullBtn, toast, onAction } from '../lib/ui';
+  import { $, $$, boot, entryRow, esc, openSheet, qrSheet, qrFullBtn, shareBtns, toast, onAction } from '../lib/ui';
   import { icon } from '../lib/icons';
   import { courtName, fmtDateLong, fmtPts, clp } from '../lib/rules';
 
@@ -62,7 +62,7 @@ import AppLayout from '../layouts/AppLayout.astro';
         ${b.status === 'pendiente' ? `<div class="mt-3 grid grid-cols-2 gap-2"><button type="button" class="btn-navy min-h-11 text-xs" data-action="qr" data-id="${b.id}">${icon('qr', 'size-4')} Ver QR</button>
           <button type="button" class="btn-ghost min-h-11 text-xs" data-action="cancel" data-id="${b.id}" ${canCancel(b) ? '' : 'disabled'}>Cancelar</button></div>
           ${canCancel(b) ? '' : '<p class="mt-2 text-xs muted">Ya no se puede cancelar (menos de 2 horas para el partido).</p>'}
-          <div class="mt-2 grid">${qrFullBtn(b.code)}</div>
+          <div class="mt-2 grid gap-2">${qrFullBtn(b.code)}${shareBtns(b.code)}</div>
           <button type="button" class="mt-2 w-full rounded-lg py-2 text-xs font-bold underline underline-offset-2" data-action="demo-validate" data-id="${b.id}">Simular llegada: recepción valida mi QR</button>` : ''}
         ${b.status === 'validada' ? `<p class="mt-2 text-xs font-bold text-pitch tnum">+${fmtPts(b.pts)} pts acreditados</p>` : ''}</li>`;
     }).join('') : `<li class="card text-center text-sm muted">Aún no tienes reservas. <a href="/reservar/" class="font-bold underline">Reserva tu primera cancha.</a></li>`;

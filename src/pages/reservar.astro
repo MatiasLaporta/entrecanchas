@@ -26,7 +26,7 @@ import AppLayout from '../layouts/AppLayout.astro';
 
 <script>
   import { getState, activeBookings, book, isCourtFree, isSlotPast, pointsFor, voucherExpired } from '../lib/store';
-  import { $, boot, esc, openSheet, qrSheet, toast } from '../lib/ui';
+  import { $, boot, esc, openSheet, qrSheet, shareBtns, toast } from '../lib/ui';
   import { icon } from '../lib/icons';
   import { COURTS, TARIFF, clp, dateKey, dayShort, fmtDateLong, fmtPts, isWeekend, parseDate, slotsFor, type Sport } from '../lib/rules';
 
@@ -144,7 +144,7 @@ import AppLayout from '../layouts/AppLayout.astro';
         if (!res.ok) { toast(res.msg, 'error'); close(); return; }
         const b = res.data!;
         close();
-        qrSheet('¡Reserva confirmada!', b.code, `Muestra este QR en recepción al llegar y sumarás +${fmtPts(b.pts)} puntos.`);
+        qrSheet('¡Reserva confirmada!', b.code, `Muestra este QR en recepción al llegar y sumarás +${fmtPts(b.pts)} puntos.`, shareBtns(b.code));
       });
     });
   }

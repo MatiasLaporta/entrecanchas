@@ -34,6 +34,7 @@ export interface State {
   recycle: { at: string; balls: number }[];
   bonusMonths: string[];
   referrals: number;
+  csat: { at: string; score: number }[];
   club: {
     rules: Rules;
     stock: Record<number, number>;
@@ -59,7 +60,7 @@ function freshState(): State {
   REWARDS.forEach((r) => { if (r.stock !== null) stock[r.id] = r.stock; });
   return {
     v: 1, uid: uid('U'), profile: null, session: false, points: 0, lifetime: 0, bookings: [], vouchers: [], history: [],
-    recycle: [], bonusMonths: [], referrals: 0,
+    recycle: [], bonusMonths: [], referrals: 0, csat: [],
     club: { rules: { ...DEFAULT_RULES }, stock, blocks: [], log: [], usedCodes: [], validations: [], ballsBase: BASE.balls },
   };
 }
@@ -478,6 +479,22 @@ export function simulateReferral(): Result<number> {
   return ok('Bono referido: +100 pts.', 100);
 }
 
+// ---------- Encuesta CSAT ----------
+/** La tarjeta se ofrece si hay una reserva validada o un canje y aún no se respondió. */
+export function csatPending(s = getState()): boolean {
+  return s.csat.length === 0 && (s.bookings.some((b) => b.status === 'validada') || s.vouchers.length > 0);
+}
+export function rateCsat(score: number): Result {
+  if (!Number.isInteger(score) || score < 1 || score > 5) return fail('Elige una calificación de 1 a 5.');
+  getState().csat.push({ at: nowIso(), score });
+  commit();
+  return ok('¡Gracias por tu opinión!');
+}
+export function csatAvg(s = getState()): { avg: number; n: number } | null {
+  const n = s.csat.length;
+  return n ? { avg: s.csat.reduce((a, c) => a + c.score, 0) / n, n } : null;
+}
+
 // ---------- Cierre y liquidación B2B ----------
 export function settlementCsv(): string {
   const s = getState();
@@ -495,6 +512,7 @@ export function settlementCsv(): string {
     ['Ingreso bruto (CLP)', Math.round(gross)],
     [`Comisión Entre Canchas ${Math.round(COMMISSION * 100)} % (CLP)`, Math.round(commission)],
     ['Ingreso neto Club Los Domos (CLP)', Math.round(net)],
+    ['Satisfacción CSAT promedio (1-5)', csatAvg(s) ? `${csatAvg(s)!.avg.toFixed(1).replace('.', ',')} (${csatAvg(s)!.n} respuestas)` : 'Sin respuestas'],
     [],
     ['Códigos validados', 'Tipo', 'Detalle', 'Puntos', 'Origen', 'Fecha'],
     ...s.club.validations.slice().reverse().map((v) => [v.code, v.kind, v.detail, v.pts, v.remote ? 'Otro dispositivo' : 'Este dispositivo', new Date(v.at).toLocaleString('es-CL')]),
