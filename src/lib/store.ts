@@ -745,24 +745,25 @@ export function setAdminRole(on: boolean) { if (on) setCookie('ec_platform', '1'
 export const isAdminSession = () => getCookie('ec_platform') === '1';
 
 /** Reporte financiero de la startup: refleja exactamente la simulación activa en pantalla. */
-export function adminCsv(reservas: number, tarifa: number): string {
-  const m = platformModel(reservas, tarifa);
+export function adminCsv(reservas: number, clubes: number): string {
+  const m = platformModel(reservas, clubes);
   const q = (v: string | number) => `"${String(v).replace(/"/g, '""')}"`;
   const rows: (string | number)[][] = [
     ['Reporte financiero — Entre Canchas'], ['Generado', new Date().toLocaleString('es-CL')], [],
     ['Parámetros de la simulación', 'Valor'],
     ['Reservas mensuales', m.reservas],
-    ['Tarifa promedio por bloque (CLP)', m.tarifa], [],
+    ['Clubes', m.clubes],
+    ['Ticket promedio mixto por reserva (CLP)', m.ticket], [],
     ['Concepto', 'Valor'],
     ['Inversión inicial (CLP)', BASE.investment],
     ['Facturación bruta de reservas (CLP)', m.facturacionBruta],
     [`Comisión ${Math.round(COMMISSION * 100)} % (CLP)`, m.comision],
-    ['Suscripción SaaS fija (CLP)', BASE.subscription],
+    [`Suscripción SaaS (${m.clubes} ${m.clubes === 1 ? 'club' : 'clubes'}) (CLP)`, m.saas],
     ['Ingreso mensual plataforma (CLP)', m.ingresoPlataforma],
     ['Costo mensual de operación (CLP)', m.costoMensual],
     ['Resultado mensual (CLP)', m.resultadoMensual],
     ['Margen de plataforma (%)', m.margenPlataforma.replace('.', ',')],
-    ['Punto de equilibrio (reservas/mes)', m.equilibrioReservas],
+    ['Punto de equilibrio documentado (reservas/mes por club)', m.equilibrioPorClub],
     ['Recuperación de inversión', m.paybackMeses.replace('.', ',')],
   ];
   return '\ufeff' + rows.map((r) => r.map(q).join(',')).join('\n');
