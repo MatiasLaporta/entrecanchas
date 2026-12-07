@@ -2,13 +2,14 @@ import { ALL_COURTS, fmtPts, slotKey, slotsFor, type Tier } from './rules';
 import { activeBookings, getState, isCourtFree, pointsFor, type State } from './store';
 import { esc } from './ui';
 
-export type CourtState = Tier | 'pending' | 'busy';
+export type CourtState = Tier | 'pending' | 'busy' | 'blocked';
 
 /** Estado real de una cancha en un bloque: libre valle/punta, pendiente de QR (reserva de este jugador) u ocupada/bloqueada. */
 export function courtState(date: string, start: string, courtId: string, s: State = getState()): CourtState {
   const slot = slotsFor(date).find((x) => x.start === start);
   if (!slot) return 'busy';
   const k = slotKey(date, start, courtId);
+  if (s.club.blocks.includes(k)) return 'blocked';
   if (activeBookings(s).some((b) => b.status === 'pendiente' && slotKey(b.date, b.start, b.court) === k)) return 'pending';
   return isCourtFree(date, start, courtId, slot.tier, s) ? slot.tier : 'busy';
 }
@@ -18,6 +19,7 @@ const FILL: Record<CourtState, { bg: string; fg: string; label: string }> = {
   punta: { bg: '#1A2B56', fg: '#F5FBF9', label: 'Libre punta' },
   pending: { bg: '#F3CD74', fg: '#1A2B56', label: 'Pendiente QR' },
   busy: { bg: '#C5D0CC', fg: '#1A2B56', label: 'Ocupada' },
+  blocked: { bg: '#9AA8B5', fg: '#1A2B56', label: 'Bloqueada por el club' },
 };
 
 // Plano esquemático: 4 canchas de pádel (2×2) y 2 de tenis.
@@ -26,7 +28,7 @@ const POS: Record<string, [number, number, number, number]> = {
   T1: [10, 178, 150, 70], T2: [180, 178, 150, 70],
 };
 
-export function courtMapSvg(date: string, start: string, opts: { interactive?: boolean } = {}): string {
+export function courtMapSvg(date: string, start: string, opts: { interactive?: boolean; manage?: boolean } = {}): string {
   const s = getState();
   const slot = slotsFor(date).find((x) => x.start === start);
   const pts = slot ? pointsFor(slot.tier, s.club.rules) : 0;
@@ -36,8 +38,8 @@ export function courtMapSvg(date: string, start: string, opts: { interactive?: b
     const f = FILL[st];
     const free = st === 'valle' || st === 'punta';
     const sub = free ? `${f.label} +${fmtPts(pts)} pts` : f.label;
-    const act = !!opts.interactive && free;
-    const aria = `${c.name}: ${sub}${act ? '. Toca para reservar' : ''}`;
+    const act = (!!opts.interactive && free) || (!!opts.manage && (free || st === 'blocked'));
+    const aria = `${c.name}: ${sub}${act ? (opts.manage ? (st === 'blocked' ? '. Toca para desbloquear' : '. Toca para bloquear') : '. Toca para reservar') : ''}`;
     const line = `stroke="${f.fg}" stroke-opacity=".55" fill="none"`;
     return `<g data-map-court="${c.id}" data-state="${st}" ${act ? 'role="button" tabindex="0" style="cursor:pointer"' : 'role="img"'} aria-label="${esc(aria)}">
       <rect x="${x}" y="${y}" width="${w}" height="${h}" rx="10" fill="${f.bg}"/>

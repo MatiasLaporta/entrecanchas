@@ -49,7 +49,6 @@ export const BASE = {
   balls: 165,
   ballsGoal: 150,
   breakEvenBookings: 80,
-  investment: 1050000,
   monthlyCost: 185000,
   subscription: 45000,
   avgTariff: 22000,
@@ -100,6 +99,7 @@ export interface Reward {
 }
 
 export const REWARDS: Reward[] = [
+  { id: 5, name: 'Agua mineral 500 ml o Café espresso', cost: 50, desc: 'Retiro inmediato en la cafetería del club.', kind: 'drink', stock: 30 },
   { id: 1, name: 'Descuento $2.500 en cancha valle', cost: 250, desc: 'Se aplica al reservar de lunes a viernes entre 09:00 y 16:00 h.', kind: 'discount', stock: null },
   { id: 2, name: 'Bebida isotónica 500 ml', cost: 150, desc: 'Retiro inmediato en la cafetería del club.', kind: 'drink', stock: 24 },
   { id: 3, name: 'Tubo de 3 pelotas de pádel o tenis', cost: 450, desc: 'Retiro en la tienda. Sujeto a stock.', kind: 'balls', stock: 12 },

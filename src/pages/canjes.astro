@@ -69,7 +69,7 @@ import AppLayout from '../layouts/AppLayout.astro';
     if (a !== 'redeem') return;
     let r = REWARDS.find((x) => x.id === Number(el.dataset.id))!;
     const sub = !!el.dataset.sub;
-    if (sub) r = REWARDS[0];
+    if (sub) r = REWARDS.find((x) => x.id === 1)!;
     const can = s.points >= r.cost;
     openSheet(sub ? 'Sin stock: te ofrecemos un descuento' : 'Confirmar canje', `
       <div class="space-y-4">

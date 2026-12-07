@@ -72,6 +72,8 @@ import { icon } from '../lib/icons';
   const tourT = currentTour();
   if (tourT?.tab) tab = tourT.tab;
   let blockDate = dateKey(new Date());
+  // Plano de ocupación: día (próximos 7) y bloque horario elegidos por el administrador.
+  let mapDate = dateKey(new Date()), mapStart = '';
   function settlementCard() {
     const f = settlementFigures();
     const row = (l: string, v: string, strong = false) => `<div class="flex justify-between gap-3 ${strong ? 'border-t border-line pt-2 font-extrabold' : ''}"><dt>${l}</dt><dd class="tnum ${strong ? '' : 'font-bold'}">${v}</dd></div>`;
@@ -207,9 +209,18 @@ import { icon } from '../lib/icons';
     const slots = slotsFor(blockDate);
     const dates = Array.from({ length: 14 }, (_, i) => dateKey(new Date(Date.now() + i * 86400000)));
     const blocks = s.club.blocks.map((k) => { const [d, st, c] = k.split('|'); return { k, d, st, c }; });
-    const ls = liveSlot();
-    const mapCard = ls ? `<section class="card space-y-2" aria-labelledby="map-h"><h2 id="map-h" class="text-sm font-extrabold">Plano en tiempo real</h2>
-        <p class="text-xs muted">${ls.live ? 'Ahora' : 'Próximo bloque'}: ${esc(fmtDateShort(ls.d))}, ${ls.slot.start}–${ls.slot.end} h</p>${courtMapSvg(ls.d, ls.slot.start)}${mapLegend()}</section>` : '';
+    const days = Array.from({ length: 7 }, (_, i) => dateKey(new Date(Date.now() + i * 86400000)));
+    if (!days.includes(mapDate)) mapDate = days[0];
+    const mslots = slotsFor(mapDate);
+    if (!mslots.some((x) => x.start === mapStart)) {
+      const ls = liveSlot();
+      mapStart = ls && ls.d === mapDate ? ls.slot.start : mslots[0].start;
+    }
+    const mapCard = `<section class="card space-y-3 lg:col-span-2" aria-labelledby="map-h"><div><h2 id="map-h" class="text-sm font-extrabold">Plano de ocupación</h2>
+        <p class="text-xs muted">Elige día y bloque. Toca una cancha libre para bloquearla por reserva presencial o telefónica; toca una bloqueada para liberarla.</p></div>
+      <div class="no-scrollbar -mx-1 flex gap-2 overflow-x-auto px-1 pb-1" role="group" aria-label="Día del plano">${days.map((d) => `<button type="button" class="chip shrink-0" data-action="map-day" data-d="${d}" aria-pressed="${d === mapDate}">${esc(fmtDateShort(d))}</button>`).join('')}</div>
+      <div class="no-scrollbar -mx-1 flex gap-2 overflow-x-auto px-1 pb-1" role="group" aria-label="Bloque horario del plano">${mslots.map((x) => `<button type="button" class="chip shrink-0 tnum" data-action="map-slot" data-s="${x.start}" aria-pressed="${x.start === mapStart}">${x.start}–${x.end}</button>`).join('')}</div>
+      <div class="mx-auto max-w-md">${courtMapSvg(mapDate, mapStart, { manage: true })}</div>${mapLegend()}</section>`;
     return `
       ${mapCard}
       <section class="card flex items-center justify-between gap-3" aria-labelledby="totem-h">
@@ -293,6 +304,21 @@ import { icon } from '../lib/icons';
       toast(r.msg, r.ok ? 'ok' : 'error'); (document.activeElement as HTMLElement)?.blur?.(); render();
     }
   });
+  function toggleBlock(g: Element | null) {
+    const id = g?.getAttribute('data-map-court');
+    if (!id) return;
+    const k = slotKey(mapDate, mapStart, id);
+    const st = g!.getAttribute('data-state');
+    if (st === 'blocked') { unblockSlot(k); toast(`${courtName(id)} liberada: ${mapStart} h.`); return; }
+    if (st === 'valle' || st === 'punta') { const r = blockSlot(mapDate, mapStart, id); toast(r.ok ? `${courtName(id)} bloqueada: ${mapStart} h.` : r.msg, r.ok ? 'ok' : 'error'); return; }
+    toast('Esa cancha ya está ocupada por una reserva.', 'error');
+  }
+  panel.addEventListener('click', (e) => { const g = (e.target as HTMLElement).closest('[data-map-court]'); if (g) toggleBlock(g); });
+  panel.addEventListener('keydown', (e) => {
+    if (e.key !== 'Enter' && e.key !== ' ') return;
+    const g = (e.target as HTMLElement).closest('[data-map-court]');
+    if (g) { e.preventDefault(); toggleBlock(g); }
+  });
   panel.addEventListener('change', (e) => {
     if ((e.target as HTMLElement).id === 'b-date') { blockDate = (e.target as HTMLSelectElement).value; (e.target as HTMLElement).blur(); render(); ($('#b-date') as HTMLSelectElement).value = blockDate; }
   });
@@ -305,6 +331,8 @@ import { icon } from '../lib/icons';
 
   onAction(panel, (a, el) => {
     if (a === 'val') validate(el.dataset.code!);
+    if (a === 'map-day') { mapDate = el.dataset.d!; render(); }
+    if (a === 'map-slot') { mapStart = el.dataset.s!; render(); }
     if (a === 'scan') {
       openScanner({
         title: 'Escanear con cámara',
