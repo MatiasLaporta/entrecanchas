@@ -121,9 +121,27 @@ function commit() {
   listeners.forEach((fn) => fn());
 }
 export function subscribe(fn: () => void) { listeners.add(fn); return () => listeners.delete(fn); }
+export interface Milestone { kind: 'bonus' | 'level'; title: string; text: string; pts: number }
+function emitMilestones(ms: Milestone[]) {
+  if (isBrowser) ms.forEach((detail) => window.dispatchEvent(new CustomEvent('ec:milestone', { detail })));
+}
+function diffMilestones(prev: State, next: State): Milestone[] {
+  const out: Milestone[] = [];
+  if (next.bonusMonths.length > prev.bonusMonths.length) {
+    out.push({ kind: 'bonus', title: '¡Bono de recurrencia!', text: `Completaste ${RECURRENCE_TARGET} partidos validados este mes.`, pts: next.club.rules.recurrencia });
+  }
+  const a = levelInfo(prev.lifetime).name, b = levelInfo(next.lifetime).name;
+  if (prev.lifetime < next.lifetime && a !== b) out.push({ kind: 'level', title: `¡Subiste a ${b}!`, text: `Pasaste de ${a} a ${b} con ${next.lifetime} pts acumulados.`, pts: 0 });
+  return out;
+}
+// Sincroniza pestañas: una validación o bloqueo hecho en otra pestaña (p. ej. el panel /club/) llega por 'storage'.
 if (isBrowser) {
   window.addEventListener('storage', (e) => {
-    if (e.key === KEY) { state = load(); listeners.forEach((fn) => fn()); }
+    if (e.key !== KEY && e.key !== null) return;
+    const prev = state;
+    state = load();
+    if (prev && prev.uid === state.uid) emitMilestones(diffMilestones(prev, state));
+    listeners.forEach((fn) => fn());
   });
 }
 
@@ -269,6 +287,7 @@ export function validateBooking(codeOrId: string): Result<{ pts: number; bonus: 
   if (!b) return fail('No encontramos esa reserva en este dispositivo.') as Result<{ pts: number; bonus: number }>;
   if (b.status === 'validada') return fail('Esa reserva ya fue validada.') as Result<{ pts: number; bonus: number }>;
   if (b.status === 'cancelada') return fail('Esa reserva fue cancelada.') as Result<{ pts: number; bonus: number }>;
+  const before = { lifetime: s.lifetime, level: levelInfo(s.lifetime).name };
   b.status = 'validada';
   b.validatedAt = nowIso();
   s.history = s.history.filter((h) => !(h.kind === 'pending' && h.ref === b.id));
@@ -287,6 +306,11 @@ export function validateBooking(codeOrId: string): Result<{ pts: number; bonus: 
     addEntry({ title: 'Bono de recurrencia mensual', desc: `Completaste ${RECURRENCE_TARGET} partidos en el mes`, pts: bonus, kind: 'gain' });
   }
   commit();
+  const ms: Milestone[] = [];
+  if (bonus) ms.push({ kind: 'bonus', title: '¡Bono de recurrencia!', text: `Completaste ${RECURRENCE_TARGET} partidos validados este mes.`, pts: bonus });
+  const lvl = levelInfo(s.lifetime).name;
+  if (lvl !== before.level) ms.push({ kind: 'level', title: `¡Subiste a ${lvl}!`, text: `Pasaste de ${before.level} a ${lvl} con ${s.lifetime} pts acumulados.`, pts: 0 });
+  emitMilestones(ms);
   return ok(bonus ? `Asistencia validada: +${b.pts} pts y bono mensual +${bonus} pts.` : `Asistencia validada: +${b.pts} pts.`, { pts: b.pts, bonus });
 }
 

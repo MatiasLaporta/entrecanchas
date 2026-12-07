@@ -48,7 +48,7 @@ import { icon } from '../lib/icons';
       <button type="button" role="tab" data-tab="reglas" class="min-h-10 rounded-lg text-xs font-bold aria-selected:bg-navy aria-selected:text-mist">Reglas</button>
       <button type="button" role="tab" data-tab="operacion" class="min-h-10 rounded-lg text-xs font-bold aria-selected:bg-navy aria-selected:text-mist">Operación</button>
     </div>
-    <div id="panel" role="tabpanel" class="space-y-4 lg:grid lg:grid-cols-2 lg:items-start lg:gap-4 lg:space-y-0"></div>
+    <div id="panel" role="tabpanel" class="pb-12 space-y-4 lg:grid lg:grid-cols-2 lg:items-start lg:gap-4 lg:space-y-0"></div>
   </div>
 </AppLayout>
 
@@ -57,7 +57,7 @@ import { icon } from '../lib/icons';
     getState, kpis, setRules, setStock, blockSlot, unblockSlot, validateBooking, validateVoucher, bookingStart,
     addMemberRole, isClubSession, stockOf, setCookie,
   } from '../lib/store';
-  import { $, $$, boot, esc, toast, onAction } from '../lib/ui';
+  import { $, $$, boot, esc, toast, onAction, openSheet, runScan, viewfinderHtml } from '../lib/ui';
   import { icon } from '../lib/icons';
   import {
     ALL_COURTS, BASE, REWARDS, clp, courtName, dateKey, fmtDateShort, fmtPts, slotsFor, slotKey, parseDate, COMMISSION,
@@ -140,6 +140,7 @@ import { icon } from '../lib/icons';
           <input id="val-code" class="field uppercase" placeholder="LD-1234" autocomplete="off" />
           <button type="submit" class="btn-pitch shrink-0">Validar</button>
         </form>
+        <button type="button" data-action="scan" class="btn-navy w-full">${icon('qr', 'size-4')} Escanear con cámara</button>
         <p class="rounded-lg bg-sun/35 px-3 py-2 text-xs font-semibold">Plan B sin conexión: anota el código en la planilla de turno. Se acredita después, en un máximo de 12 horas.</p>
       </section>
       <section aria-labelledby="pend-h"><h2 id="pend-h" class="mb-2 text-sm font-extrabold">Pendientes de validar en este dispositivo</h2><ul class="space-y-2">${pending()}</ul></section>`;
@@ -253,6 +254,15 @@ import { icon } from '../lib/icons';
 
   onAction(panel, (a, el) => {
     if (a === 'val') validate(el.dataset.code!);
+    if (a === 'scan') {
+      const s = getState();
+      const b = s.bookings.find((x) => x.status === 'pendiente');
+      const v = s.vouchers.find((x) => x.status === 'activo');
+      const code = b?.code ?? v?.code;
+      if (!code) { toast('No hay reservas ni cupones pendientes para escanear.', 'error'); return; }
+      openSheet('Escanear con cámara', viewfinderHtml('Apunta al QR del jugador') + '<p class="mt-2 text-center text-xs muted">Simulación: lee la última reserva pendiente o el cupón activo.</p>', (root, close) =>
+        runScan(root, close, () => (code.startsWith('LD-') ? validateBooking(code) : validateVoucher(code))));
+    }
     if (a === 'stock') { const id = Number(el.dataset.id); const r = REWARDS.find((x) => x.id === id)!; setStock(id, (stockOf(r) ?? 0) + Number(el.dataset.d)); }
     if (a === 'unblock') unblockSlot(el.dataset.k!);
   });

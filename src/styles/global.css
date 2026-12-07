@@ -46,6 +46,13 @@ h1, h2, h3 { text-wrap: balance; }
   background-size: 100% 100%;
 }
 
+/* Láser del visor QR */
+.laser { box-shadow: 0 0 10px 2px rgb(46 125 50 / .7); animation: laser 1.2s ease-in-out infinite; }
+@keyframes laser { 0%, 100% { top: 14%; } 50% { top: 84%; } }
+/* Oculta la barra de desplazamiento horizontal (selector de días) */
+.no-scrollbar { scrollbar-width: none; -ms-overflow-style: none; }
+.no-scrollbar::-webkit-scrollbar { display: none; }
+
 /* Hoja inferior (diálogo nativo) */
 dialog.sheet {
   margin: auto auto 0; width: 100%; max-width: 440px; max-height: 88dvh;

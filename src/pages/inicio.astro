@@ -67,7 +67,7 @@ import { icon } from '../lib/icons';
 
 <script>
   import { getState, levelInfo, monthlyMatches, activeBookings, bookingStart, recycleBalls, ballsToday } from '../lib/store';
-  import { $, boot, entryRow, esc, openSheet, qrSheet, toast, onAction } from '../lib/ui';
+  import { $, boot, entryRow, esc, openSheet, qrSheet, toast, onAction, runScan, viewfinderHtml } from '../lib/ui';
   import { icon } from '../lib/icons';
   import { REWARDS, RECURRENCE_TARGET, fmtDateLong, courtName, fmtPts, MAX_BALLS_PER_DAY, BALLS_PER_BONUS } from '../lib/rules';
 
@@ -129,27 +129,20 @@ import { icon } from '../lib/icons';
     const opts = [3, 6, 9].filter((n) => n <= left);
     openSheet('Punto limpio de pelotas', `
       <div class="space-y-4">
-        <div class="on-dark court-lines relative grid place-items-center overflow-hidden rounded-2xl bg-navy py-8 text-mist">
-          <div class="relative grid size-28 place-items-center rounded-2xl border-2 border-dashed border-sun" aria-hidden="true"><span class="absolute inset-x-0 h-0.5 bg-sun/90 motion-safe:animate-[scan_1.6s_ease-in-out_infinite]"></span>${icon('qr', 'size-14 text-sun')}</div>
-          <p class="relative mt-3 text-xs font-semibold text-mist/85">Simulación: apunta al QR del tótem de Los Domos</p>
-        </div>
+        ${viewfinderHtml('Apunta al QR del tótem de Los Domos')}
         <fieldset><legend class="label">¿Cuántas pelotas depositaste?</legend>
           <div class="flex gap-2" id="balls-opts">${opts.map((n, i) => `<button type="button" class="chip flex-1 justify-center" data-n="${n}" aria-pressed="${i === 0}">${n} pelotas</button>`).join('')}</div>
         </fieldset>
-        <button id="scan-ok" type="button" class="btn-pitch w-full">Validar QR del tótem</button>
+        <button id="scan-ok" type="button" class="btn-pitch w-full">Escanear QR del tótem</button>
         <p class="text-center text-xs muted">Máximo ${MAX_BALLS_PER_DAY} pelotas por día. Hoy te quedan ${left}.</p>
       </div>`, (root, close) => {
       let n = opts[0];
       root.querySelectorAll<HTMLElement>('[data-n]').forEach((b) => b.addEventListener('click', () => {
         n = Number(b.dataset.n); root.querySelectorAll('[data-n]').forEach((x) => x.setAttribute('aria-pressed', String(x === b)));
       }));
-      root.querySelector('#scan-ok')!.addEventListener('click', () => {
-        const res = recycleBalls(n); close(); toast(res.msg, res.ok ? 'ok' : 'error');
-      });
+      const go = root.querySelector<HTMLButtonElement>('#scan-ok')!;
+      go.addEventListener('click', () => runScan(root, close, () => recycleBalls(n), go));
     });
   });
 </script>
 
-<style is:global>
-  @keyframes scan { 0%, 100% { top: 10%; } 50% { top: 88%; } }
-</style>

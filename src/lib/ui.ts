@@ -37,6 +37,46 @@ export function openSheet(title: string, html: string, onMount?: (root: HTMLElem
 }
 export const closeSheet = () => { const d = $<HTMLDialogElement>('#sheet'); if (d?.open) d.close(); };
 
+// ---------- Visor QR simulado y celebración de hitos ----------
+export const viewfinderHtml = (hint: string) => `
+  <div class="on-dark relative mx-auto grid aspect-square w-52 place-items-center overflow-hidden rounded-2xl bg-navy" aria-hidden="true">
+    <span class="absolute left-3 top-3 size-8 rounded-tl-xl border-l-4 border-t-4 border-sun"></span>
+    <span class="absolute right-3 top-3 size-8 rounded-tr-xl border-r-4 border-t-4 border-sun"></span>
+    <span class="absolute bottom-3 left-3 size-8 rounded-bl-xl border-b-4 border-l-4 border-sun"></span>
+    <span class="absolute bottom-3 right-3 size-8 rounded-br-xl border-b-4 border-r-4 border-sun"></span>
+    ${icon('qr', 'size-20 text-mist/25')}
+    <span id="laser" class="laser absolute inset-x-6 h-1 rounded-full bg-pitch"></span>
+  </div>
+  <p id="scan-status" class="mt-3 text-center text-sm font-semibold" role="status" aria-live="polite">${esc(hint)}</p>`;
+
+/** Corre la animación del visor 1,2 s, cierra el modal y ejecuta la acción de lectura. */
+export function runScan(root: HTMLElement, close: () => void, action: () => { ok: boolean; msg: string }, btn?: HTMLButtonElement) {
+  if (btn) btn.disabled = true;
+  const st = root.querySelector('#scan-status');
+  if (st) st.textContent = 'Leyendo código…';
+  setTimeout(() => {
+    const done = root.querySelector('#scan-status');
+    if (done) done.textContent = 'Código leído';
+    close();
+    const r = action();
+    toast(r.msg, r.ok ? 'ok' : 'error');
+  }, 1200);
+}
+
+export function celebrate(m: { kind: string; title: string; text: string; pts: number }) {
+  openSheet('¡Logro desbloqueado!', `
+    <div class="pop space-y-3 text-center">
+      <span class="mx-auto grid size-16 place-items-center rounded-full bg-sun text-navy">${icon('trophy', 'size-8')}</span>
+      <h3 class="text-xl font-extrabold">${esc(m.title)}</h3>
+      <p class="text-sm muted">${esc(m.text)}</p>
+      ${m.pts ? `<p class="text-3xl font-extrabold text-pitch tnum">+${fmtPts(m.pts)} pts</p>` : ''}
+      <button type="button" id="cel-ok" class="btn-navy w-full">¡Genial!</button>
+    </div>`, (root, close) => root.querySelector('#cel-ok')!.addEventListener('click', close));
+}
+if (typeof window !== 'undefined') {
+  window.addEventListener('ec:milestone', (e) => celebrate((e as CustomEvent).detail));
+}
+
 // ---------- QR ----------
 export function qrSvg(text: string, cls = 'w-full h-auto'): string {
   const q = qrcode(0, 'M');
