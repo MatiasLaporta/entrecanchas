@@ -55,9 +55,9 @@ import { icon } from '../lib/icons';
 <script>
   import {
     getState, kpis, setRules, setStock, blockSlot, unblockSlot, validateBooking, validateVoucher, bookingStart,
-    addMemberRole, isClubSession, stockOf, setCookie, scanCode,
+    addMemberRole, isClubSession, stockOf, setCookie, scanCode, settlementCsv,
   } from '../lib/store';
-  import { $, $$, boot, esc, toast, onAction, openScanner } from '../lib/ui';
+  import { $, $$, boot, downloadFile, esc, toast, onAction, openScanner } from '../lib/ui';
   import { icon } from '../lib/icons';
   import {
     ALL_COURTS, BASE, REWARDS, clp, courtName, dateKey, fmtDateShort, fmtPts, slotsFor, slotKey, parseDate, COMMISSION,
@@ -116,7 +116,8 @@ import { icon } from '../lib/icons';
         <p class="mt-1 text-sm muted tnum">${k.bookingsMonth} de ${BASE.breakEvenBookings} reservas al mes para cubrir ${clp(BASE.monthlyCost)} de costos.</p>
         <div class="mt-2 h-2.5 overflow-hidden rounded-full bg-shell" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${Math.round(progress)}" aria-label="Avance al punto de equilibrio"><div class="h-full rounded-full bg-pitch" style="width:${progress}%"></div></div>
         <p class="mt-2 text-xs muted">Comisión de ${Math.round(COMMISSION * 100)} % por reserva más ${clp(BASE.subscription)} de suscripción mensual.</p>
-      </section>`;
+      </section>
+      <button type="button" data-action="csv" class="btn-navy w-full lg:col-span-2">Descargar cierre y liquidación (CSV)</button>`;
   }
 
   function pending() {
@@ -134,7 +135,7 @@ import { icon } from '../lib/icons';
     return `
       <section class="card space-y-3" aria-labelledby="qr-h">
         <h2 id="qr-h" class="text-sm font-extrabold">Validar en recepción</h2>
-        <p class="text-sm muted">Escribe el código del QR del jugador (reserva <strong>LD-0000</strong> o cupón <strong>EC-00000</strong>). Validar una reserva acredita los puntos; validar un cupón entrega el premio.</p>
+        <p class="text-sm muted">Escribe el código del jugador (reserva <strong>LD-0000</strong> o cupón <strong>EC-00000</strong>) o pega el texto completo de su QR (<strong>EC1|…</strong>), que sirve también si viene de otro dispositivo. Validar una reserva acredita los puntos; validar un cupón entrega el premio.</p>
         <form id="val-form" class="flex gap-2" novalidate>
           <label for="val-code" class="sr-only">Código del jugador</label>
           <input id="val-code" class="field uppercase" placeholder="LD-1234" autocomplete="off" />
@@ -228,9 +229,10 @@ import { icon } from '../lib/icons';
     const f = (e.target as HTMLElement).id;
     if (f === 'val-form') {
       const raw = $<HTMLInputElement>('#val-code')!.value;
-      const m = raw.match(/(LD-\d{4}|EC-\d{5})/i);
+      const m = raw.trim().match(/^EC1\|.+/i) ?? raw.match(/(LD-\d{4}|EC-\d{5})/i);
       if (!m) { toast('Código no válido. Usa el formato LD-1234 o EC-12345.', 'error'); return; }
-      validate(m[1]);
+      const r = scanCode(m[0]);
+      toast(r.msg, r.ok ? 'ok' : 'error');
     }
     if (f === 'rules-form') {
       const v = (id: string) => Number($<HTMLInputElement>(id)!.value);
@@ -263,6 +265,7 @@ import { icon } from '../lib/icons';
       });
     }
     if (a === 'stock') { const id = Number(el.dataset.id); const r = REWARDS.find((x) => x.id === id)!; setStock(id, (stockOf(r) ?? 0) + Number(el.dataset.d)); }
+    if (a === 'csv') { downloadFile(`cierre-liquidacion-${dateKey(new Date())}.csv`, settlementCsv()); toast('Descargamos el cierre y liquidación.'); }
     if (a === 'unblock') unblockSlot(el.dataset.k!);
   });
   panel.addEventListener('click', (e) => {

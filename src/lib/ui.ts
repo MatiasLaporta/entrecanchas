@@ -1,6 +1,6 @@
 import qrcode from 'qrcode-generator';
 import jsQR from 'jsqr';
-import { getState, subscribe, levelInfo, isClubSession } from './store';
+import { getState, subscribe, levelInfo, isClubSession, qrPayload } from './store';
 import { fmtPts, clp, ptsToClp } from './rules';
 import { icon } from './icons';
 
@@ -84,7 +84,7 @@ export function openScanner(o: ScannerOpts) {
       <summary class="mx-auto inline-block min-h-11 cursor-pointer py-2.5 text-xs font-bold underline underline-offset-2">¿Sin cámara? Otras opciones</summary>
       <form id="scan-manual" class="mt-2 flex gap-2" novalidate>
         <label for="scan-code" class="sr-only">Código</label>
-        <input id="scan-code" class="field uppercase" placeholder="LD-1234, EC-12345 o EC-RECICLA-3" autocomplete="off" />
+        <input id="scan-code" class="field uppercase" placeholder="LD-1234, EC-12345 o EC1|…" autocomplete="off" />
         <button type="submit" class="btn-navy shrink-0">Validar</button>
       </form>
       <button type="button" id="scan-demo" class="mt-2 min-h-11 text-xs font-bold underline underline-offset-2">Simular lectura demo</button>
@@ -201,7 +201,7 @@ export function qrFullscreen(code: string) {
   o.id = 'qr-full';
   o.className = 'fixed inset-0 z-[100] flex flex-col items-center justify-center gap-4 bg-mist p-6';
   o.setAttribute('role', 'dialog'); o.setAttribute('aria-label', `Código QR ${code}`);
-  o.innerHTML = `<div class="w-full max-w-[min(90vw,70vh)]">${qrSvg(code)}</div>
+  o.innerHTML = `<div class="w-full max-w-[min(90vw,70vh)]">${qrSvg(qrPayload(code))}</div>
     <p class="text-3xl font-extrabold tracking-wider tnum">${esc(code)}</p>
     <button type="button" class="btn-navy min-h-11 px-6">Cerrar</button>`;
   const close = () => { o.remove(); if (document.fullscreenElement) document.exitFullscreen().catch(() => {}); document.removeEventListener('keydown', onKey); };
@@ -214,10 +214,10 @@ export function qrFullscreen(code: string) {
 export const qrFullBtn = (code: string, cls = 'btn-ghost min-h-11 text-xs') =>
   `<button type="button" class="${cls}" data-action="qr-full" data-code="${esc(code)}">${icon('qr', 'size-4')} Ver QR en pantalla completa</button>`;
 
-/** El QR codifica exactamente `code` (LD-XXXX, EC-XXXXX o EC-RECICLA-3). */
+/** El QR codifica un payload firmado (reserva/cupón) o el código del tótem; en pantalla se ve el código corto. */
 export function qrSheet(title: string, code: string, subtitle: string) {
   openSheet(title, `
-    <div class="mx-auto w-56 rounded-2xl border border-line bg-white p-3">${qrSvg(code)}</div>
+    <div class="mx-auto w-56 rounded-2xl border border-line bg-white p-3">${qrSvg(qrPayload(code))}</div>
     <p class="mt-3 text-center text-2xl font-extrabold tracking-wider tnum">${esc(code)}</p>
     <p class="mx-auto mt-1 max-w-xs text-center text-sm muted">${esc(subtitle)}</p>
     <div class="mt-3 grid">${qrFullBtn(code, 'btn-navy min-h-11')}</div>

@@ -1,7 +1,7 @@
 import {
   BALLS_PER_BONUS, BASE, CANCEL_LIMIT_HOURS, COMMISSION, DEFAULT_RULES, LEVELS, MAX_BALLS_PER_DAY,
   RECURRENCE_TARGET, REWARDS, VOUCHER_DAYS, baseBusy, clp, courtName, dateKey, fmtDateShort, monthKey,
-  parseDate, slotKey, slotsFor, isWeekend, TARIFF,
+  parseDate, slotKey, slotsFor, isWeekend, TARIFF, signPayload, verifyPayload, cleanField,
   type Reward, type Rules, type Sport, type Tier,
 } from './rules';
 
@@ -20,6 +20,7 @@ export interface Voucher {
 }
 export interface Entry { id: string; at: string; title: string; desc: string; pts: number; kind: 'gain' | 'spend' | 'pending' | 'info'; ref?: string }
 export interface ClubLog { at: string; text: string }
+export interface Validation { at: string; code: string; kind: 'Reserva' | 'Cupón'; detail: string; pts: number; remote: boolean }
 export interface State {
   v: 1;
   uid: string;
@@ -32,11 +33,14 @@ export interface State {
   history: Entry[];
   recycle: { at: string; balls: number }[];
   bonusMonths: string[];
+  referrals: number;
   club: {
     rules: Rules;
     stock: Record<number, number>;
     blocks: string[]; // slotKey bloqueados por reserva presencial/telefónica
     log: ClubLog[];
+    usedCodes: string[]; // códigos de otros dispositivos ya aceptados (anti doble uso)
+    validations: Validation[];
     ballsBase: number;
   };
 }
@@ -55,8 +59,8 @@ function freshState(): State {
   REWARDS.forEach((r) => { if (r.stock !== null) stock[r.id] = r.stock; });
   return {
     v: 1, uid: uid('U'), profile: null, session: false, points: 0, lifetime: 0, bookings: [], vouchers: [], history: [],
-    recycle: [], bonusMonths: [],
-    club: { rules: { ...DEFAULT_RULES }, stock, blocks: [], log: [], ballsBase: BASE.balls },
+    recycle: [], bonusMonths: [], referrals: 0,
+    club: { rules: { ...DEFAULT_RULES }, stock, blocks: [], log: [], usedCodes: [], validations: [], ballsBase: BASE.balls },
   };
 }
 
@@ -305,6 +309,7 @@ export function validateBooking(codeOrId: string): Result<{ pts: number; bonus: 
     credit(bonus);
     addEntry({ title: 'Bono de recurrencia mensual', desc: `Completaste ${RECURRENCE_TARGET} partidos en el mes`, pts: bonus, kind: 'gain' });
   }
+  logValidation({ code: b.code, kind: 'Reserva', detail: `${courtName(b.court)} ${b.date} ${b.start}`, pts: b.pts + bonus, remote: false });
   commit();
   const ms: Milestone[] = [];
   if (bonus) ms.push({ kind: 'bonus', title: '¡Bono de recurrencia!', text: `Completaste ${RECURRENCE_TARGET} partidos validados este mes.`, pts: bonus });
@@ -353,6 +358,7 @@ export function validateVoucher(code: string): Result {
   if (v.status !== 'activo') return fail('Ese cupón ya fue utilizado.');
   if (voucherExpired(v)) return fail('Ese cupón está vencido.');
   v.status = 'canjeado';
+  logValidation({ code: v.code, kind: 'Cupón', detail: v.name, pts: 0, remote: false });
   commit();
   return ok(`Cupón ${v.code} entregado: ${v.name}.`);
 }
@@ -381,9 +387,23 @@ export interface ScanOutcome { ok: boolean; msg: string; kind?: ScanKind }
 export const SCAN_UNKNOWN = 'Código QR no reconocido por Entre Canchas.';
 export const SCAN_USED = 'Código ya validado anteriormente. No se puede reutilizar.';
 
-/** Valida estrictamente el texto leído de un QR: solo LD-XXXX, EC-XXXXX o EC-RECICLA-3. */
-export function scanCode(raw: string): ScanOutcome {
-  const code = String(raw ?? '').trim().toUpperCase();
+function logValidation(v: Omit<Validation, 'at'>) {
+  const s = getState();
+  s.club.validations.unshift({ at: nowIso(), ...v });
+  s.club.validations = s.club.validations.slice(0, 200);
+}
+
+/** Payload compacto y firmado que codifica el QR de una reserva (`EC1|R|…`) o cupón (`EC1|C|…`). */
+export function qrPayload(code: string): string {
+  const s = getState();
+  const b = s.bookings.find((x) => x.code === code);
+  if (b) return signPayload(['R', b.code, s.profile?.name ?? 'Jugador', b.sport, b.date, b.start, b.pts]);
+  const v = s.vouchers.find((x) => x.code === code);
+  if (v) return signPayload(['C', v.code, v.name, v.cost]);
+  return code;
+}
+
+function scanLocal(code: string): ScanOutcome {
   const bad = (msg: string): ScanOutcome => ({ ok: false, msg });
   if (code === RECYCLE_CODE) {
     const r = recycleBalls(3);
@@ -406,6 +426,80 @@ export function scanCode(raw: string): ScanOutcome {
     return { ok: true, kind: 'cupon', msg: `Cupón #${code} validado — Entregar premio` };
   }
   return bad(SCAN_UNKNOWN);
+}
+
+/** QR firmado de otro dispositivo: se acepta una sola vez por código (usedCodes). */
+function scanSigned(raw: string): ScanOutcome {
+  const bad = (msg: string): ScanOutcome => ({ ok: false, msg });
+  const f = verifyPayload(raw);
+  if (!f) return bad(SCAN_UNKNOWN);
+  const s = getState();
+  const [type, code] = f;
+  const isR = type === 'R' && f.length === 7 && /^LD-\d{4}$/.test(code);
+  const isC = type === 'C' && f.length === 4 && /^EC-\d{5}$/.test(code);
+  if (!isR && !isC) return bad(SCAN_UNKNOWN);
+  // Si el código existe en este dispositivo, manda el estado local.
+  if (s.bookings.some((x) => x.code === code) || s.vouchers.some((x) => x.code === code)) return scanLocal(code);
+  if (s.club.usedCodes.includes(code)) return bad(SCAN_USED);
+  s.club.usedCodes.push(code);
+  if (isR) {
+    const [, , name, sport, date, start, pts] = f;
+    logValidation({ code, kind: 'Reserva', detail: `${name} · ${sport} · ${date} ${start}`, pts: Number(pts) || 0, remote: true });
+    clubLog(`Reserva ${code} de otro dispositivo validada (${name}, ${sport}, ${date} ${start}, +${pts} pts)`);
+    commit();
+    return { ok: true, kind: 'reserva', msg: `Reserva #${code} validada — Jugador: ${name} · ${sport} · ${date} ${start} h (+${pts} pts acreditados)` };
+  }
+  const [, , name, cost] = f;
+  logValidation({ code, kind: 'Cupón', detail: name, pts: 0, remote: true });
+  clubLog(`Cupón ${code} de otro dispositivo validado (${name}, ${cost} pts)`);
+  commit();
+  return { ok: true, kind: 'cupon', msg: `Cupón #${code} validado — Entregar premio: ${name} (${cost} pts)` };
+}
+
+/** Valida estrictamente el texto leído de un QR: LD-XXXX, EC-XXXXX, EC-RECICLA-3 o un payload firmado `EC1|…`. */
+export function scanCode(raw: string): ScanOutcome {
+  const t = String(raw ?? '').trim();
+  return t.toUpperCase().startsWith('EC1|') ? scanSigned(t.replace(/^ec1\|/i, 'EC1|')) : scanLocal(t.toUpperCase());
+}
+
+// ---------- Referidos ----------
+export function referralCode(): string {
+  const n = getState().profile?.name ?? '';
+  const first = cleanField(n).split(' ')[0].replace(/[^A-Za-z0-9]/g, '').toUpperCase();
+  return `${first || 'JUGADOR'}-EC`;
+}
+export function simulateReferral(): Result<number> {
+  const s = getState();
+  if (!s.profile) return fail('Crea tu cuenta para invitar.');
+  credit(100);
+  s.referrals += 1;
+  addEntry({ title: 'Bono referido: partner validado', desc: `Tu partner jugó su 1er partido con tu código ${referralCode()}`, pts: 100, kind: 'gain' });
+  commit();
+  return ok('Bono referido: +100 pts.', 100);
+}
+
+// ---------- Cierre y liquidación B2B ----------
+export function settlementCsv(): string {
+  const s = getState();
+  const k = kpis();
+  const q = (v: string | number) => `"${String(v).replace(/"/g, '""')}"`;
+  const net = k.netIncome;
+  const gross = net / (1 - COMMISSION);
+  const commission = gross - net;
+  const rows: (string | number)[][] = [
+    ['Cierre y liquidación — Club Los Domos / Entre Canchas'],
+    ['Generado', new Date().toLocaleString('es-CL')],
+    [],
+    ['Concepto', 'Valor'],
+    ['Reservas totales del mes', k.bookingsMonth],
+    ['Ingreso bruto (CLP)', Math.round(gross)],
+    [`Comisión Entre Canchas ${Math.round(COMMISSION * 100)} % (CLP)`, Math.round(commission)],
+    ['Ingreso neto Club Los Domos (CLP)', Math.round(net)],
+    [],
+    ['Códigos validados', 'Tipo', 'Detalle', 'Puntos', 'Origen', 'Fecha'],
+    ...s.club.validations.slice().reverse().map((v) => [v.code, v.kind, v.detail, v.pts, v.remote ? 'Otro dispositivo' : 'Este dispositivo', new Date(v.at).toLocaleString('es-CL')]),
+  ];
+  return '\ufeff' + rows.map((r) => r.map(q).join(',')).join('\n');
 }
 
 // ---------- Panel del club ----------

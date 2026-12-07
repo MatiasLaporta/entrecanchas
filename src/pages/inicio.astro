@@ -41,6 +41,16 @@ import { icon } from '../lib/icons';
       </div>
     </section>
 
+    <!-- Referidos -->
+    <section class="card space-y-2" aria-labelledby="ref-h">
+      <h2 id="ref-h" class="text-sm font-extrabold">Invita a tu partner</h2>
+      <p class="text-sm muted">Comparte tu código <strong id="ref-code" class="tnum text-navy"></strong> y suma <strong>+100 pts</strong> cuando juegue su primer partido.</p>
+      <div class="grid grid-cols-2 gap-2">
+        <button id="ref-copy" type="button" class="btn-navy min-h-11 text-xs">Copiar invitación</button>
+        <button id="ref-sim" type="button" class="btn-ghost min-h-11 text-xs">Simular 1er partido de referido (+100 pts)</button>
+      </div>
+    </section>
+
     <!-- Accesos -->
     <div class="grid grid-cols-2 gap-3">
       <a href="/reservar/" class="card block transition hover:border-navy">
@@ -69,7 +79,7 @@ import { icon } from '../lib/icons';
 </AppLayout>
 
 <script>
-  import { getState, levelInfo, monthlyMatches, activeBookings, bookingStart, scanCode, ballsToday, RECYCLE_CODE } from '../lib/store';
+  import { getState, levelInfo, monthlyMatches, activeBookings, bookingStart, scanCode, ballsToday, RECYCLE_CODE, referralCode, simulateReferral } from '../lib/store';
   import { $, boot, entryRow, esc, openSheet, qrSheet, qrFullBtn, toast, onAction, openScanner } from '../lib/ui';
   import { icon } from '../lib/icons';
   import { REWARDS, RECURRENCE_TARGET, fmtDateLong, courtName, fmtPts, MAX_BALLS_PER_DAY, BALLS_PER_BONUS } from '../lib/rules';
@@ -88,6 +98,7 @@ import { icon } from '../lib/icons';
     $('#lvl-pct')!.textContent = `${Math.round(lv.progress)} %`;
     $('#lvl-bar')!.style.width = `${lv.progress}%`;
     $('#lvl-prog')!.setAttribute('aria-valuenow', String(Math.round(lv.progress)));
+    $('#ref-code')!.textContent = referralCode();
     $('#eco-pts')!.textContent = `+${r.reciclaje} pts`;
     $('#max-pts')!.textContent = `+${r.boostActive ? r.valleBoost : r.valle}`;
     const can = REWARDS.filter((x) => s.points >= x.cost).length;
@@ -124,6 +135,14 @@ import { icon } from '../lib/icons';
       if (b) qrSheet('Tu reserva', b.code, `${courtName(b.court)}, ${fmtDateLong(b.date)}, ${b.start} h. Muéstralo en recepción para sumar tus puntos.`);
     }
   });
+
+  $('#ref-copy')!.addEventListener('click', async () => {
+    const code = referralCode();
+    const text = `Juega en Club Los Domos con Entre Canchas y usa mi código ${code}: ${location.origin}/?ref=${encodeURIComponent(code)}`;
+    try { await navigator.clipboard.writeText(text); toast('Invitación copiada. ¡Compártela con tu partner!'); }
+    catch { openSheet('Tu invitación', `<p class="rounded-xl bg-shell p-3 text-sm">${esc(text)}</p>`); }
+  });
+  $('#ref-sim')!.addEventListener('click', () => { const r = simulateReferral(); toast(r.msg, r.ok ? 'ok' : 'error'); });
 
   $('#btn-totem')!.addEventListener('click', () => qrSheet('Tótem de Punto Limpio', RECYCLE_CODE, 'QR del tótem de Los Domos (demo). Escanéalo con el botón "Escanear" desde otro dispositivo.'));
 

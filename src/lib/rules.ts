@@ -151,3 +151,31 @@ export const slotKey = (date: string, start: string, courtId: string) => `${date
 export function baseBusy(date: string, start: string, courtId: string, tier: Tier): boolean {
   return hash01(slotKey(date, start, courtId)) < (tier === 'valle' ? 0.28 : 0.85);
 }
+
+// ---------- Firma de integridad de los QR portables ----------
+// No es criptografía de seguridad: detecta QR alterados o mal copiados. La sal vive en el cliente (demo sin backend).
+const SIGN_SALT = 'entrecanchas-v1';
+export function checksum(text: string): string {
+  let h1 = 0x811c9dc5, h2 = 0x01000193 ^ 0x9e3779b9;
+  const t = text + SIGN_SALT;
+  for (let i = 0; i < t.length; i++) {
+    const c = t.charCodeAt(i);
+    h1 = Math.imul(h1 ^ c, 0x01000193) >>> 0;
+    h2 = Math.imul(h2 + c, 0x85ebca6b) >>> 0;
+    h2 ^= h2 >>> 13;
+  }
+  return (h1.toString(36) + h2.toString(36)).toUpperCase().slice(0, 10);
+}
+/** Quita tildes y separadores para que ningún campo rompa el formato `EC1|...`. */
+export const cleanField = (v: string | number) => String(v).normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[|\s]+/g, ' ').trim();
+export function signPayload(parts: (string | number)[]): string {
+  const body = ['EC1', ...parts].map(cleanField).join('|');
+  return `${body}|${checksum(body)}`;
+}
+/** Devuelve los campos (sin 'EC1' ni firma) si la firma es válida; si no, null. */
+export function verifyPayload(raw: string): string[] | null {
+  const p = raw.trim().split('|');
+  if (p.length < 4 || p[0] !== 'EC1') return null;
+  const chk = p.pop()!;
+  return checksum(p.join('|')) === chk ? p.slice(1) : null;
+}
