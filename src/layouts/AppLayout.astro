@@ -24,6 +24,8 @@ const desc = 'Reserva canchas de pádel y tenis en Club Los Domos, suma puntos p
     <meta property="og:title" content="Entre Canchas · Club Los Domos" />
     <meta property="og:description" content={desc} />
     <meta property="og:type" content="website" />
+    <meta property="og:url" content="https://entrecanchas.matiaslaporta.com/" />
+    <link rel="canonical" href="https://entrecanchas.matiaslaporta.com/" />
     <link rel="icon" href="/icon.svg" type="image/svg+xml" />
     <link rel="manifest" href="/manifest.webmanifest" />
     <link rel="apple-touch-icon" href="/icon.svg" />
@@ -40,13 +42,13 @@ const desc = 'Reserva canchas de pádel y tenis en Club Los Domos, suma puntos p
         <ul class="mt-6 space-y-3 text-sm">
           <li class="flex items-start gap-3"><span class="mt-0.5 rounded-lg bg-sun p-1.5 text-navy" set:html={icon('bolt', 'size-4')} /><span><strong>250 pts</strong> por jugar en horario valle (09:00–16:00 h)</span></li>
           <li class="flex items-start gap-3"><span class="mt-0.5 rounded-lg bg-navy p-1.5 text-sun" set:html={icon('flame', 'size-4')} /><span><strong>100 pts</strong> en horario punta (18:00–23:00 h)</span></li>
-          <li class="flex items-start gap-3"><span class="mt-0.5 rounded-lg bg-pitch p-1.5 text-white" set:html={icon('leaf', 'size-4')} /><span><strong>50 pts</strong> por reciclar 3 pelotas en el punto limpio</span></li>
+          <li class="flex items-start gap-3"><span class="mt-0.5 rounded-lg bg-pitch p-1.5 text-mist" set:html={icon('leaf', 'size-4')} /><span><strong>50 pts</strong> por reciclar 3 pelotas en el punto limpio</span></li>
         </ul>
         <p class="mt-8 text-xs muted">Proyecto de especialidad PEP801 · Ingeniería en Administración de Empresas, mención Marketing. Los datos de reservas y del club son simulados.</p>
       </aside>
 
       <!-- Carcasa de la app -->
-      <div class={`relative flex min-h-dvh w-full flex-col bg-mist lg:shadow-[0_20px_50px_rgba(26,43,86,.18)] ${wide ? "max-w-[440px] lg:max-w-4xl" : "max-w-[440px]"}`}>
+      <div class={`relative flex min-h-dvh w-full flex-col bg-shell lg:shadow-[0_20px_50px_rgba(26,43,86,.18)] ${wide ? "max-w-[440px] lg:max-w-4xl" : "max-w-[440px]"}`}>
         <div id="toast" role="status" aria-live="polite" class="fixed left-1/2 top-4 z-[70] hidden max-w-[400px] -translate-x-1/2 items-center gap-2 rounded-xl border border-sun bg-navy px-4 py-2.5 text-sm font-semibold text-mist shadow-lg"></div>
 
         {chrome && (

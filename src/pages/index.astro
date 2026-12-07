@@ -63,10 +63,11 @@ import { icon } from '../lib/icons';
       </a>
     </div>
   </div>
+<p class="mt-6 text-center text-[11px] muted"><button type="button" id="reset-demo" class="underline underline-offset-2">Restablecer datos demo</button></p>
 </AppLayout>
 
 <script>
-  import { getState, login, register, resetAll } from '../lib/store';
+  import { getState, login, register, resetAll, resetDemo } from '../lib/store';
   import { $, boot, openSheet, toast, fillHeader, esc } from '../lib/ui';
   import { icon } from '../lib/icons';
   import { clp, ptsToClp, fmtPts } from '../lib/rules';
@@ -122,6 +123,8 @@ import { icon } from '../lib/icons';
     </div>`, (_r, close) => $('#privacy-ok')!.addEventListener('click', close)));
 
   $('#continue')!.addEventListener('click', () => { login(); location.assign('/inicio/'); });
+
+  $('#reset-demo')!.addEventListener('click', () => { resetDemo(); toast('Datos demo restablecidos: 450 pts y 2/3 partidos.'); location.assign('/inicio/'); });
 
   $('#switch-user')?.addEventListener('click', () => {
     openSheet('¿Empezar de nuevo?', `

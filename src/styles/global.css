@@ -3,6 +3,8 @@
 
 @theme {
   --font-sans: "Plus Jakarta Sans Variable", system-ui, -apple-system, "Segoe UI", sans-serif;
+  --color-white: #f5fbf9; /* sin blanco puro: se reasigna a la paleta */
+  --color-black: #1c2143;
   --color-navy: #1a2b56;
   --color-navy-deep: #12203f;
   --color-pitch: #2e7d32;
@@ -26,7 +28,7 @@ h1, h2, h3 { text-wrap: balance; }
   .btn { @apply inline-flex min-h-11 items-center justify-center gap-2 rounded-xl px-4 py-2.5 text-sm font-bold transition active:scale-[.98] disabled:cursor-not-allowed disabled:opacity-50; }
   .btn-navy { @apply inline-flex min-h-11 items-center justify-center gap-2 rounded-xl px-4 py-2.5 text-sm font-bold transition active:scale-[.98] disabled:cursor-not-allowed disabled:opacity-50 bg-navy text-mist hover:bg-navy-deep; }
   .btn-sun { @apply inline-flex min-h-11 items-center justify-center gap-2 rounded-xl px-4 py-2.5 text-sm font-bold transition active:scale-[.98] disabled:cursor-not-allowed disabled:opacity-50 bg-sun text-navy hover:brightness-95; }
-  .btn-pitch { @apply inline-flex min-h-11 items-center justify-center gap-2 rounded-xl px-4 py-2.5 text-sm font-bold transition active:scale-[.98] disabled:cursor-not-allowed disabled:opacity-50 bg-pitch text-white hover:brightness-110; }
+  .btn-pitch { @apply inline-flex min-h-11 items-center justify-center gap-2 rounded-xl px-4 py-2.5 text-sm font-bold transition active:scale-[.98] disabled:cursor-not-allowed disabled:opacity-50 bg-pitch text-mist hover:brightness-110; }
   .btn-ghost { @apply inline-flex min-h-11 items-center justify-center gap-2 rounded-xl px-4 py-2.5 text-sm font-bold transition active:scale-[.98] disabled:cursor-not-allowed disabled:opacity-50 border border-line bg-white text-navy hover:border-navy; }
   .chip { @apply inline-flex min-h-9 items-center gap-1.5 rounded-full border border-line bg-white px-3.5 text-xs font-bold text-navy transition; }
   .chip[aria-pressed="true"], .chip[aria-selected="true"] { @apply border-navy bg-navy text-mist; }

@@ -46,7 +46,7 @@ export function qrSvg(text: string, cls = 'w-full h-auto'): string {
   let d = '';
   for (let r = 0; r < n; r++) for (let c = 0; c < n; c++) if (q.isDark(r, c)) d += `M${c + 4} ${r + 4}h1v1h-1z`;
   const size = n + 8;
-  return `<svg class="${cls}" viewBox="0 0 ${size} ${size}" role="img" aria-label="Código QR ${esc(text)}" shape-rendering="crispEdges"><rect width="${size}" height="${size}" fill="#fff"/><path d="${d}" fill="#1a2b56"/></svg>`;
+  return `<svg class="${cls}" viewBox="0 0 ${size} ${size}" role="img" aria-label="Código QR ${esc(text)}" shape-rendering="crispEdges"><rect width="${size}" height="${size}" fill="#F5FBF9"/><path d="${d}" fill="#1a2b56"/></svg>`;
 }
 
 export function qrSheet(title: string, code: string, subtitle: string, payload: string) {
@@ -112,7 +112,7 @@ export function downloadFile(name: string, text: string, type = 'text/csv;charse
 export const entryRow = (h: { title: string; desc: string; pts: number; kind: string }) => {
   const sign = h.pts > 0 ? '+' : h.pts < 0 ? '−' : '';
   const color = h.kind === 'spend' ? 'text-clay' : h.kind === 'pending' ? 'text-navy/60' : 'text-pitch';
-  const label = h.kind === 'pending' ? `${fmtPts(Math.abs(h.pts))} pts por validar` : h.pts === 0 ? '' : `${sign}${fmtPts(Math.abs(h.pts))} pts`;
+  const label = h.kind === 'pending' ? `${fmtPts(Math.abs(h.pts))} pts por acreditar en recepción` : h.pts === 0 ? '' : `${sign}${fmtPts(Math.abs(h.pts))} pts`;
   return `<li class="flex items-center justify-between gap-3 rounded-xl border border-line bg-white p-3"><div class="min-w-0"><p class="text-sm font-bold">${esc(h.title)}</p><p class="text-xs muted">${esc(h.desc)}</p></div><span class="shrink-0 text-sm font-extrabold tnum ${color}">${label}</span></li>`;
 };
 

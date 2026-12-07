@@ -1,6 +1,7 @@
 // Caché de la app: la carcasa y los recursos estáticos quedan disponibles sin conexión.
 const CACHE = 'entrecanchas-v1';
-self.addEventListener('install', (e) => { self.skipWaiting(); });
+const ROUTES = ['/', '/inicio/', '/reservar/', '/canjes/', '/club/', '/historial/', '/perfil/'];
+self.addEventListener('install', (e) => { self.skipWaiting(); e.waitUntil(caches.open(CACHE).then((c) => c.addAll(ROUTES)).catch(() => {})); });
 self.addEventListener('activate', (e) => {
   e.waitUntil(caches.keys().then((ks) => Promise.all(ks.filter((k) => k !== CACHE).map((k) => caches.delete(k)))).then(() => self.clients.claim()));
 });

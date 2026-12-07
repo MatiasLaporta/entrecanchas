@@ -462,6 +462,14 @@ export function loadDemo(): Result {
   return ok('Cargamos datos de ejemplo: ya tienes partidos y puntos para explorar.');
 }
 
+/** Restablece el estado base de demostración: 450 pts y 2/3 partidos del mes. */
+export function resetDemo(): Result {
+  const prev = getState().profile;
+  resetAll();
+  register(prev?.name ?? 'Matías', prev?.sport ?? 'Pádel');
+  return loadDemo();
+}
+
 export function addMemberRole(role: 'club' | null) {
   if (role) setCookie('ec_role', role); else deleteCookie('ec_role');
 }

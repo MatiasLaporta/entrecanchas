@@ -38,6 +38,7 @@ import { icon } from '../lib/icons';
       <h2 id="demo-h" class="text-sm font-extrabold">Explorar la app</h2>
       <p class="text-sm muted">Carga un historial de ejemplo (2 partidos este mes y reciclaje) para ver cómo se comportan la billetera, el bono mensual y los niveles.</p>
       <button type="button" id="demo" class="btn-sun w-full">Cargar datos de ejemplo</button>
+      <button type="button" id="reset-demo" class="btn-ghost w-full">Restablecer datos demo</button>
     </section>
 
     <p class="text-center text-xs muted">Entre Canchas · prototipo del proyecto PEP801. Reservas, stock y cifras del club son simuladas.</p>
@@ -45,7 +46,7 @@ import { icon } from '../lib/icons';
 </AppLayout>
 
 <script>
-  import { getState, updateProfile, exportCsv, resetAll, loadDemo, logout } from '../lib/store';
+  import { getState, updateProfile, exportCsv, resetAll, loadDemo, resetDemo, logout } from '../lib/store';
   import { $, $$, boot, downloadFile, openSheet, toast } from '../lib/ui';
   import type { Sport } from '../lib/rules';
 
@@ -73,6 +74,7 @@ import { icon } from '../lib/icons';
   $('#logout')!.addEventListener('click', () => { logout(); location.assign('/'); });
   $('#export')!.addEventListener('click', () => { downloadFile('mis-datos-entre-canchas.csv', exportCsv()); toast('Descargamos tus datos.'); });
   $('#demo')!.addEventListener('click', () => { const r = loadDemo(); toast(r.msg, r.ok ? 'ok' : 'error'); });
+  $('#reset-demo')!.addEventListener('click', () => { const r = resetDemo(); toast(r.ok ? 'Datos demo restablecidos: 450 pts y 2/3 partidos.' : r.msg, r.ok ? 'ok' : 'error'); });
   $('#wipe')!.addEventListener('click', () => openSheet('¿Borrar todos tus datos?', `
     <p class="text-sm leading-relaxed">Se eliminarán tu cuenta, puntos, reservas y cupones de este navegador. No se puede deshacer.</p>
     <div class="mt-4 grid grid-cols-2 gap-2.5"><button type="button" class="btn-ghost" id="no">Cancelar</button><button type="button" class="btn-navy" id="yes">Borrar todo</button></div>`,
