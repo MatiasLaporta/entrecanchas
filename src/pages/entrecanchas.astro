@@ -53,97 +53,108 @@ import { icon } from '../lib/icons';
   import { kpis, isAdminSession, setAdminRole, adminCsv } from '../lib/store';
   import { $, boot, downloadFile, esc, toast, openSheet } from '../lib/ui';
   import { icon } from '../lib/icons';
-  import { BASE, COMMISSION, clp, dateKey } from '../lib/rules';
+  import { BASE, COMMISSION, clp, dateKey, platformModel } from '../lib/rules';
 
-  let simBookings = 80, simTariff = 18000;
-  const pct = (n: number, d = 1) => n.toLocaleString('es-CL', { minimumFractionDigits: d, maximumFractionDigits: d }) + ' %';
+  const TARIFAS = [['Valle', 18000], ['Mixta', 22000], ['Punta', 24000]] as const;
+  let reservas = 80, tarifa = 22000, touched = false, built = false;
+
   const clpK = (n: number) => '$' + Math.round(n / 1000) + ' mil';
 
-  function kpiCard(label: string, value: string, note: string, good: boolean | null) {
-    const c = good === null ? 'text-mist/80' : good ? 'text-emerald-300' : 'text-sun';
+  type Tone = 'ok' | 'warn' | 'bad' | null;
+  function kpiCard(label: string, value: string, note: string, tone: Tone) {
+    const c = tone === null ? 'text-mist/80' : tone === 'ok' ? 'text-emerald-300' : tone === 'warn' ? 'text-sun' : 'text-red-300';
     return `<div class="rounded-xl bg-navy-deep p-3"><p class="text-xs text-mist/80">${esc(label)}</p><p class="mt-0.5 text-xl font-extrabold text-sun tnum">${value}</p><p class="mt-0.5 text-[11px] font-semibold ${c}">${note}</p></div>`;
   }
 
-  function payback(monthly: number) {
-    if (monthly <= 0) return 'Sin retorno aún';
-    const m = BASE.investment / monthly;
-    return m > 120 ? 'Más de 10 años' : `${m.toLocaleString('es-CL', { maximumFractionDigits: 1 })} meses`;
-  }
-
-  /** Ingreso mensual de la plataforma (8 % de comisión + SaaS) frente a su costo; equilibrio en 80 reservas. */
-  function breakEvenChart(current: number) {
-    const W = 340, H = 200, pl = 48, pr = 12, top = 16, pb = 34, xMax = 160, yMax = 340000;
-    const x = (v: number) => pl + (W - pl - pr) * (v / xMax);
-    const y = (v: number) => top + (H - top - pb) * (1 - v / yMax);
-    const rev = (n: number) => BASE.subscription + n * BASE.avgTariff * COMMISSION;
-    const be = BASE.breakEvenBookings;
-    const pts = [0, xMax].map((n) => `${x(n)},${y(rev(n))}`).join(' ');
-    const cur = Math.min(current, xMax);
-    const yt = [0, 100000, 200000, 300000].map((v) => `<line x1="${pl}" x2="${W - pr}" y1="${y(v)}" y2="${y(v)}" stroke="#1A2B56" stroke-opacity=".15"/><text x="${pl - 5}" y="${y(v) + 3}" text-anchor="end" font-size="10" fill="#1A2B56">${v ? clpK(v) : '$0'}</text>`).join('');
-    const xt = [0, 40, 80, 120, 160].map((v) => `<text x="${x(v)}" y="${H - pb + 14}" text-anchor="middle" font-size="10" fill="#1A2B56">${v}</text>`).join('');
-    return `<svg viewBox="0 0 ${W} ${H}" class="w-full" role="img" aria-label="Ingreso mensual de la plataforma frente al costo de ${clp(BASE.monthlyCost)}: se cruzan en ${be} reservas al mes. Hoy hay ${current}.">
+  /** Curva de ingresos de la plataforma según la tarifa elegida, costo mensual y equilibrio exacto. */
+  function breakEvenChart(m: ReturnType<typeof platformModel>) {
+    const W = 340, H = 205, pl = 48, pr = 12, top = 18, pb = 34, xMax = 250, yMax = 540000;
+    const x = (v: number) => pl + (W - pl - pr) * (Math.min(v, xMax) / xMax);
+    const y = (v: number) => top + (H - top - pb) * (1 - Math.min(v, yMax) / yMax);
+    const rev = (n: number) => BASE.subscription + n * m.tarifa * COMMISSION;
+    const exact = (BASE.monthlyCost - BASE.subscription) / (m.tarifa * COMMISSION);
+    const eq = m.equilibrioReservas;
+    const pts = `${x(0)},${y(rev(0))} ${x(xMax)},${y(rev(xMax))}`;
+    const halo = 'paint-order="stroke" stroke="#F5FBF9" stroke-width="3"';
+    const yt = [0, 100000, 200000, 300000, 400000, 500000].map((v) => `<line x1="${pl}" x2="${W - pr}" y1="${y(v)}" y2="${y(v)}" stroke="#1A2B56" stroke-opacity=".15"/><text x="${pl - 5}" y="${y(v) + 3}" text-anchor="end" font-size="10" fill="#1A2B56">${v ? clpK(v) : '$0'}</text>`).join('');
+    const xt = [0, 50, 100, 150, 200, 250].map((v) => `<text x="${x(v)}" y="${H - pb + 14}" text-anchor="middle" font-size="10" fill="#1A2B56">${v}</text>`).join('');
+    const hoyAbove = m.reservas < xMax - 30;
+    return `<svg viewBox="0 0 ${W} ${H}" class="w-full" role="img" aria-label="Ingreso mensual de la plataforma a tarifa ${clp(m.tarifa)} frente al costo de ${clp(m.costoMensual)}: se cruzan en ${eq} reservas al mes. Hoy: ${m.reservas}.">
       ${yt}${xt}
       <polygon points="${x(0)},${y(0)} ${pts} ${x(xMax)},${y(0)}" fill="#F3CD74" fill-opacity=".35"/>
-      <line x1="${pl}" x2="${W - pr}" y1="${y(BASE.monthlyCost)}" y2="${y(BASE.monthlyCost)}" stroke="#1A2B56" stroke-width="1.8" stroke-dasharray="5 4"/>
-      <text x="${W - pr}" y="${y(BASE.monthlyCost) + 13}" text-anchor="end" font-size="10" font-weight="700" fill="#1A2B56">Costo ${clpK(BASE.monthlyCost)}</text>
+      <line x1="${pl}" x2="${W - pr}" y1="${y(m.costoMensual)}" y2="${y(m.costoMensual)}" stroke="#1A2B56" stroke-width="1.8" stroke-dasharray="5 4"/>
+      <text x="${W - pr}" y="${y(m.costoMensual) + 13}" text-anchor="end" font-size="10" font-weight="700" fill="#1A2B56">Costo ${clpK(m.costoMensual)}</text>
       <polyline points="${pts}" fill="none" stroke="#2E7D32" stroke-width="3" stroke-linecap="round"/>
-      <line x1="${x(be)}" x2="${x(be)}" y1="${top}" y2="${y(0)}" stroke="#2E7D32" stroke-width="1.5" stroke-dasharray="3 3"/>
-      <text x="${x(be) - 4}" y="${top + 10}" text-anchor="end" font-size="10.5" font-weight="800" fill="#2E7D32">Equilibrio: ${be} reservas</text>
-      <circle cx="${x(cur)}" cy="${y(rev(cur))}" r="5.5" fill="#F3CD74" stroke="#1A2B56" stroke-width="2"/>
-      <text x="${W / 2 + 20}" y="${H - 4}" text-anchor="middle" font-size="10" fill="#1A2B56">Reservas por mes (hoy: ${current})</text></svg>`;
+      <line x1="${x(exact)}" x2="${x(exact)}" y1="${top}" y2="${y(0)}" stroke="#2E7D32" stroke-width="1.5" stroke-dasharray="3 3"/>
+      <circle cx="${x(exact)}" cy="${y(m.costoMensual)}" r="4" fill="#2E7D32"/>
+      <text x="${x(exact) + (exact > 150 ? -5 : 5)}" y="${top + 8}" text-anchor="${exact > 150 ? 'end' : 'start'}" font-size="10.5" font-weight="800" fill="#2E7D32">Equilibrio: ${eq} reservas</text>
+      <circle cx="${x(m.reservas)}" cy="${y(rev(m.reservas))}" r="5.5" fill="#F3CD74" stroke="#1A2B56" stroke-width="2"/>
+      <text x="${x(m.reservas)}" y="${y(rev(m.reservas)) + (hoyAbove ? -10 : 18)}" text-anchor="middle" font-size="10.5" font-weight="800" fill="#1A2B56" ${halo}>hoy: ${m.reservas}</text>
+      <text x="${W / 2 + 20}" y="${H - 4}" text-anchor="middle" font-size="10" fill="#1A2B56">Reservas por mes (tarifa ${clp(m.tarifa)})</text></svg>`;
   }
 
+  function kpiHtml(m: ReturnType<typeof platformModel>) {
+    const margen = Number(m.margenPlataforma);
+    return `${kpiCard('Inversión inicial', clp(BASE.investment), 'Capital del piloto', null)}
+      ${kpiCard('Ingreso mensual plataforma', clp(m.ingresoPlataforma), `Comisión ${Math.round(COMMISSION * 100)} % ${clp(m.comision)} + SaaS ${clp(BASE.subscription)}`, m.ingresoPlataforma >= m.costoMensual ? 'ok' : 'warn')}
+      ${kpiCard('Costo mensual', clp(m.costoMensual), 'Operación de la plataforma', null)}
+      ${kpiCard('Margen de plataforma', `${m.margenPlataforma.replace('.', ',')} %`, `Resultado ${m.resultadoMensual >= 0 ? '' : '−'}${clp(Math.abs(m.resultadoMensual))}/mes`, margen >= 0 ? 'ok' : 'bad')}
+      ${kpiCard('Reservas del mes', String(m.reservas), `Equilibrio en ${m.equilibrioReservas}`, m.reservas >= m.equilibrioReservas ? 'ok' : 'warn')}
+      ${kpiCard('Recuperación de inversión', m.paybackMeses.replace('.', ','), m.resultadoMensual > 0 ? `Con ${clp(m.resultadoMensual)} de resultado mensual` : 'Hay que superar el equilibrio', m.resultadoMensual > 0 ? 'ok' : 'warn')}`;
+  }
 
-  function simResults() {
-    const gross = simBookings * simTariff;
-    const fee = gross * COMMISSION;
-    const income = fee + BASE.subscription;
-    const result = income - BASE.monthlyCost;
-    const exact = Math.ceil((BASE.monthlyCost - BASE.subscription) / (simTariff * COMMISSION));
-    const reached = simBookings >= BASE.breakEvenBookings;
+  function resultsHtml(m: ReturnType<typeof platformModel>) {
     const row = (l: string, v: string, strong = false) => `<div class="flex justify-between gap-3 ${strong ? 'border-t border-line pt-2 font-extrabold' : ''}"><dt>${l}</dt><dd class="tnum ${strong ? 'text-base' : 'font-bold'}">${v}</dd></div>`;
-    return `<dl class="space-y-1.5 text-sm">${row('Facturación bruta de reservas del club', clp(gross))}${row(`Comisión Entre Canchas (${Math.round(COMMISSION * 100)} %)`, clp(fee))}${row('Suscripción SaaS fija', clp(BASE.subscription))}${row('Ingreso de la plataforma', clp(income))}${row('Costo mensual de operación', '−' + clp(BASE.monthlyCost))}${row('Resultado mensual', (result >= 0 ? '' : '−') + clp(Math.abs(result)), true)}${row('Recuperación de la inversión', payback(result))}</dl>
-      <p class="mt-3 flex items-center gap-2 rounded-lg px-3 py-2 text-sm font-bold ${reached ? 'bg-pitch text-mist' : 'bg-sun/40 text-navy'}" role="status">${icon(reached ? 'checkCircle' : 'info', 'size-4')} ${reached ? `Punto de equilibrio alcanzado (≥ ${BASE.breakEvenBookings} reservas/mes)` : `Faltan ${BASE.breakEvenBookings - simBookings} reservas/mes para el punto de equilibrio`}</p>
-      <p class="mt-2 text-xs muted">Con tarifa promedio de ${clp(simTariff)}, el equilibrio exacto es en ${exact} reservas al mes.</p>`;
-  }
-  function simulator() {
-    return `<section class="card lg:col-span-2" aria-labelledby="sim-h"><h2 id="sim-h" class="text-sm font-extrabold">Simulador de rentabilidad SaaS + ${Math.round(COMMISSION * 100)} %</h2>
-      <div class="mt-3 space-y-4">
-        <div><label for="sim-n" class="label flex justify-between"><span>Reservas mensuales en horario valle</span><strong id="sim-n-v" class="tnum">${simBookings}</strong></label>
-          <input id="sim-n" type="range" min="20" max="200" step="1" value="${simBookings}" class="w-full accent-pitch" /></div>
-        <div><label for="sim-t" class="label flex justify-between"><span>Tarifa promedio por bloque</span><strong id="sim-t-v" class="tnum">${clp(simTariff)}</strong></label>
-          <input id="sim-t" type="range" min="18000" max="24000" step="500" value="${simTariff}" class="w-full accent-pitch" /></div>
-        <div id="sim-out">${simResults()}</div>
-      </div></section>`;
+    const reached = m.reservas >= m.equilibrioReservas;
+    return `<dl class="space-y-1.5 text-sm">${row('Facturación bruta de reservas del club', clp(m.facturacionBruta))}${row(`Comisión Entre Canchas (${Math.round(COMMISSION * 100)} %)`, clp(m.comision))}${row('Suscripción SaaS fija', clp(BASE.subscription))}${row('Ingreso de la plataforma', clp(m.ingresoPlataforma))}${row('Costo mensual de operación', '−' + clp(m.costoMensual))}${row('Resultado mensual', (m.resultadoMensual >= 0 ? '' : '−') + clp(Math.abs(m.resultadoMensual)), true)}${row('Recuperación de la inversión', m.paybackMeses.replace('.', ','))}</dl>
+      <p class="mt-3 flex items-center gap-2 rounded-lg px-3 py-2 text-sm font-bold ${reached ? 'bg-pitch text-mist' : 'bg-sun/40 text-navy'}" role="status">${icon(reached ? 'checkCircle' : 'info', 'size-4')} ${reached ? `Punto de equilibrio superado (+${clp(m.resultadoMensual)}/mes)` : `Faltan ${m.equilibrioReservas - m.reservas} reservas/mes para el equilibrio (${m.equilibrioReservas} reservas a ${clp(m.tarifa)})`}</p>`;
   }
 
-  function panelHtml() {
-    const k = kpis();
-    const monthly = k.platformIncome - BASE.monthlyCost;
-    const progress = Math.min(100, (k.bookingsMonth / BASE.breakEvenBookings) * 100);
-    return `
+  function build() {
+    $('#panel')!.innerHTML = `
       <section class="on-dark rounded-2xl bg-navy p-4 text-mist lg:col-span-2" aria-labelledby="fin-h">
         <h2 id="fin-h" class="text-base font-extrabold">Indicadores financieros de Entre Canchas</h2>
-        <p class="text-xs text-mist/80">Cifras de la startup: no se muestran al club.</p>
-        <div class="mt-3 grid grid-cols-2 gap-2.5 lg:grid-cols-4">
-          ${kpiCard('Inversión inicial', clp(BASE.investment), 'Capital del piloto', null)}
-          ${kpiCard('Ingreso mensual plataforma', clp(k.platformIncome), `Comisión ${Math.round(COMMISSION * 100)} % + SaaS ${clp(BASE.subscription)}`, k.platformIncome >= BASE.monthlyCost)}
-          ${kpiCard('Costo mensual', clp(BASE.monthlyCost), 'Operación de la plataforma', null)}
-          ${kpiCard('Margen de plataforma', pct(k.margin), `Resultado ${monthly >= 0 ? '' : '−'}${clp(Math.abs(monthly))}`, k.margin >= 0)}
-          ${kpiCard('Reservas del mes', String(k.bookingsMonth), `Equilibrio en ${BASE.breakEvenBookings}`, k.bookingsMonth >= BASE.breakEvenBookings)}
-          ${kpiCard('Recuperación de inversión', payback(monthly), 'Con el resultado mensual actual', null)}
-        </div>
+        <p class="text-xs text-mist/80">Se recalculan en vivo con el simulador. Cifras de la startup: no se muestran al club.</p>
+        <div id="kpi-grid" class="mt-3 grid grid-cols-2 gap-2.5 lg:grid-cols-3"></div>
+      </section>
+      <section class="card space-y-4 lg:col-span-2" aria-labelledby="sim-h"><h2 id="sim-h" class="text-sm font-extrabold">Simulador de rentabilidad SaaS + ${Math.round(COMMISSION * 100)} %</h2>
+        <div class="grid grid-cols-3 gap-2" role="group" aria-label="Tarifa rápida">${TARIFAS.map(([n, v]) => `<button type="button" class="chip min-h-11 justify-center" data-tarifa="${v}">${n} (${clp(v)})</button>`).join('')}</div>
+        <div><label for="sim-n" class="label flex justify-between"><span>Reservas mensuales</span><strong id="sim-n-v" class="tnum"></strong></label>
+          <input id="sim-n" type="range" min="20" max="250" step="1" class="w-full accent-pitch" /></div>
+        <div><label for="sim-t" class="label flex justify-between"><span>Tarifa por bloque</span><strong id="sim-t-v" class="tnum"></strong></label>
+          <input id="sim-t" type="range" min="18000" max="24000" step="1000" class="w-full accent-pitch" /></div>
+        <div id="sim-out"></div>
       </section>
       <section class="card" aria-labelledby="be-h">
         <h2 id="be-h" class="text-sm font-extrabold">Punto de equilibrio de la plataforma</h2>
-        <p class="mt-1 text-sm muted tnum">${k.bookingsMonth} de ${BASE.breakEvenBookings} reservas al mes para cubrir ${clp(BASE.monthlyCost)} de costos.</p>
-        <div class="mt-2 h-2.5 overflow-hidden rounded-full bg-shell" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${Math.round(progress)}" aria-label="Avance al punto de equilibrio"><div class="h-full rounded-full bg-pitch" style="width:${progress}%"></div></div>
+        <p id="be-text" class="mt-1 text-sm muted tnum"></p>
+        <div class="mt-2 h-2.5 overflow-hidden rounded-full bg-shell" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-label="Avance al punto de equilibrio"><div id="be-bar" class="h-full rounded-full bg-pitch transition-[width] duration-200"></div></div>
         <p class="mt-2 text-xs muted">Comisión de ${Math.round(COMMISSION * 100)} % por reserva más ${clp(BASE.subscription)} de suscripción mensual.</p>
       </section>
-      <section class="card" aria-labelledby="be2-h"><h2 id="be2-h" class="text-sm font-extrabold">Curva de punto de equilibrio (${BASE.breakEvenBookings} reservas/mes)</h2>
-        <p class="mb-2 text-xs muted">Ingreso mensual de la plataforma frente a su costo de ${clp(BASE.monthlyCost)}.</p>${breakEvenChart(k.bookingsMonth)}</section>
-      ${simulator()}
+      <section class="card" aria-labelledby="be2-h"><h2 id="be2-h" class="text-sm font-extrabold">Curva de punto de equilibrio</h2>
+        <p id="be2-sub" class="mb-2 text-xs muted"></p><div id="be-chart"></div></section>
       <div class="no-print lg:col-span-2"><button type="button" data-action="export" class="btn-navy w-full">Exportar Reporte Financiero Entre Canchas (CSV / PDF)</button></div>`;
+    built = true;
+  }
+
+  /** Única función que repinta: todo sale de platformModel(reservas, tarifa). */
+  function update() {
+    const m = platformModel(reservas, tarifa);
+    $('#kpi-grid')!.innerHTML = kpiHtml(m);
+    $('#sim-n-v')!.textContent = String(reservas);
+    $('#sim-t-v')!.textContent = clp(tarifa);
+    const n = $<HTMLInputElement>('#sim-n')!, t = $<HTMLInputElement>('#sim-t')!;
+    if (Number(n.value) !== reservas) n.value = String(reservas);
+    if (Number(t.value) !== tarifa) t.value = String(tarifa);
+    document.querySelectorAll<HTMLElement>('[data-tarifa]').forEach((b) => b.setAttribute('aria-pressed', String(Number(b.dataset.tarifa) === tarifa)));
+    $('#sim-out')!.innerHTML = resultsHtml(m);
+    const pctBar = Math.min(100, (m.reservas / m.equilibrioReservas) * 100);
+    $('#be-text')!.textContent = `${m.reservas} de ${m.equilibrioReservas} reservas al mes para cubrir ${clp(m.costoMensual)} de costos`;
+    const bar = $('#be-bar')!;
+    bar.style.width = `${pctBar}%`;
+    bar.parentElement!.setAttribute('aria-valuenow', String(Math.round(pctBar)));
+    $('#be2-sub')!.textContent = `Ingreso mensual de la plataforma a tarifa ${clp(m.tarifa)} frente a su costo de ${clp(m.costoMensual)}. Equilibrio exacto: ${m.equilibrioReservas} reservas.`;
+    $('#be-chart')!.innerHTML = breakEvenChart(m);
   }
 
   function render() {
@@ -153,9 +164,10 @@ import { icon } from '../lib/icons';
     $('#logout')!.classList.toggle('hidden', gate);
     $('#logout')!.classList.toggle('inline-flex', !gate);
     if (gate) return;
-    const a = document.activeElement as HTMLElement | null;
-    if (a && a.tagName === 'INPUT' && $('#panel')!.contains(a)) return;
-    $('#panel')!.innerHTML = panelHtml();
+    // Mientras no muevas el deslizador, las reservas siguen a las validadas en la app (80 + nuevas).
+    if (!touched) reservas = Math.min(250, kpis().bookingsMonth);
+    if (!built) build();
+    update();
   }
 
   boot({ auth: 'none', render });
@@ -171,19 +183,19 @@ import { icon } from '../lib/icons';
 
   const panel = $('#panel')!;
   panel.addEventListener('input', (e) => {
-    const t = e.target as HTMLInputElement;
-    if (t.id !== 'sim-n' && t.id !== 'sim-t') return;
-    if (t.id === 'sim-n') { simBookings = Number(t.value); $('#sim-n-v')!.textContent = String(simBookings); }
-    else { simTariff = Number(t.value); $('#sim-t-v')!.textContent = clp(simTariff); }
-    $('#sim-out')!.innerHTML = simResults();
+    const el = e.target as HTMLInputElement;
+    if (el.id === 'sim-n') { reservas = Number(el.value); touched = true; update(); }
+    if (el.id === 'sim-t') { tarifa = Number(el.value); update(); }
   });
   panel.addEventListener('click', (e) => {
+    const t = (e.target as HTMLElement).closest<HTMLElement>('[data-tarifa]');
+    if (t) { tarifa = Number(t.dataset.tarifa); update(); return; }
     if (!(e.target as HTMLElement).closest('[data-action="export"]')) return;
-    openSheet('Exportar reporte financiero', `<div class="grid gap-2.5"><button type="button" id="ex-csv" class="btn-navy">Descargar CSV</button><button type="button" id="ex-pdf" class="btn-ghost">Imprimir / Guardar PDF</button></div>`, (root, close) => {
-      root.querySelector('#ex-csv')!.addEventListener('click', () => { downloadFile(`reporte-financiero-entre-canchas-${dateKey(new Date())}.csv`, adminCsv()); close(); toast('Descargamos el reporte financiero.'); });
+    openSheet('Exportar reporte financiero', `<p class="mb-3 text-sm muted">Se exporta la simulación activa: ${reservas} reservas/mes a ${clp(tarifa)} por bloque.</p><div class="grid gap-2.5"><button type="button" id="ex-csv" class="btn-navy">Descargar CSV</button><button type="button" id="ex-pdf" class="btn-ghost">Imprimir / Guardar PDF</button></div>`, (root, close) => {
+      root.querySelector('#ex-csv')!.addEventListener('click', () => { downloadFile(`reporte-financiero-entre-canchas-${dateKey(new Date())}.csv`, adminCsv(reservas, tarifa)); close(); toast('Descargamos el reporte financiero.'); });
       root.querySelector('#ex-pdf')!.addEventListener('click', () => {
         close();
-        $('#print-date')!.textContent = `Emitido el ${new Date().toLocaleString('es-CL')}`;
+        $('#print-date')!.textContent = `Emitido el ${new Date().toLocaleString('es-CL')} · Simulación: ${reservas} reservas/mes a ${clp(tarifa)}`;
         setTimeout(() => window.print(), 120);
       });
     });

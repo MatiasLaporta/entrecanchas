@@ -181,3 +181,22 @@ export function verifyPayload(raw: string): string[] | null {
   const chk = p.pop()!;
   return checksum(p.join('|')) === chk ? p.slice(1) : null;
 }
+
+// ---------- Modelo financiero de la plataforma (fuente única de cálculo) ----------
+export interface PlatformModel {
+  reservas: number; tarifa: number; facturacionBruta: number; comision: number; ingresoPlataforma: number;
+  costoMensual: number; resultadoMensual: number; margenPlataforma: string; equilibrioReservas: number; paybackMeses: string;
+}
+export function platformModel(reservas: number, tarifa: number): PlatformModel {
+  const facturacionBruta = reservas * tarifa;
+  const comision = Math.round(facturacionBruta * COMMISSION);
+  const ingresoPlataforma = comision + BASE.subscription;
+  const costoMensual = BASE.monthlyCost;
+  const resultadoMensual = ingresoPlataforma - costoMensual;
+  return {
+    reservas, tarifa, facturacionBruta, comision, ingresoPlataforma, costoMensual, resultadoMensual,
+    margenPlataforma: ((resultadoMensual / ingresoPlataforma) * 100).toFixed(1),
+    equilibrioReservas: Math.ceil((costoMensual - BASE.subscription) / (tarifa * COMMISSION)),
+    paybackMeses: resultadoMensual <= 0 ? 'No recupera (bajo equilibrio)' : (BASE.investment / resultadoMensual).toFixed(1) + ' meses',
+  };
+}

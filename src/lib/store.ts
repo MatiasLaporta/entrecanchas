@@ -1,7 +1,7 @@
 import {
   BALLS_PER_BONUS, BASE, CANCEL_LIMIT_HOURS, COMMISSION, DEFAULT_RULES, LEVELS, MAX_BALLS_PER_DAY,
   RECURRENCE_TARGET, REWARDS, VOUCHER_DAYS, baseBusy, clp, courtName, dateKey, fmtDateShort, monthKey,
-  parseDate, slotKey, slotsFor, isWeekend, TARIFF, signPayload, verifyPayload, cleanField,
+  parseDate, slotKey, slotsFor, isWeekend, TARIFF, platformModel, signPayload, verifyPayload, cleanField,
   type Reward, type Rules, type Sport, type Tier,
 } from './rules';
 
@@ -744,23 +744,26 @@ export const isClubSession = () => getCookie('ec_role') === 'club';
 export function setAdminRole(on: boolean) { if (on) setCookie('ec_platform', '1'); else deleteCookie('ec_platform'); }
 export const isAdminSession = () => getCookie('ec_platform') === '1';
 
-/** Reporte financiero de la startup (no del club). */
-export function adminCsv(): string {
-  const k = kpis();
+/** Reporte financiero de la startup: refleja exactamente la simulación activa en pantalla. */
+export function adminCsv(reservas: number, tarifa: number): string {
+  const m = platformModel(reservas, tarifa);
   const q = (v: string | number) => `"${String(v).replace(/"/g, '""')}"`;
-  const result = k.platformIncome - BASE.monthlyCost;
   const rows: (string | number)[][] = [
     ['Reporte financiero — Entre Canchas'], ['Generado', new Date().toLocaleString('es-CL')], [],
+    ['Parámetros de la simulación', 'Valor'],
+    ['Reservas mensuales', m.reservas],
+    ['Tarifa promedio por bloque (CLP)', m.tarifa], [],
     ['Concepto', 'Valor'],
     ['Inversión inicial (CLP)', BASE.investment],
-    ['Reservas del mes', k.bookingsMonth],
-    [`Comisión ${Math.round(COMMISSION * 100)} % + suscripción SaaS: ingreso mensual plataforma (CLP)`, Math.round(k.platformIncome)],
+    ['Facturación bruta de reservas (CLP)', m.facturacionBruta],
+    [`Comisión ${Math.round(COMMISSION * 100)} % (CLP)`, m.comision],
     ['Suscripción SaaS fija (CLP)', BASE.subscription],
-    ['Costo mensual de operación (CLP)', BASE.monthlyCost],
-    ['Resultado mensual (CLP)', Math.round(result)],
-    ['Margen de plataforma (%)', k.margin.toFixed(1).replace('.', ',')],
-    ['Punto de equilibrio (reservas/mes)', BASE.breakEvenBookings],
-    ['Recuperación de inversión (meses)', result > 0 ? (BASE.investment / result).toFixed(1).replace('.', ',') : 'Sin retorno aún'],
+    ['Ingreso mensual plataforma (CLP)', m.ingresoPlataforma],
+    ['Costo mensual de operación (CLP)', m.costoMensual],
+    ['Resultado mensual (CLP)', m.resultadoMensual],
+    ['Margen de plataforma (%)', m.margenPlataforma.replace('.', ',')],
+    ['Punto de equilibrio (reservas/mes)', m.equilibrioReservas],
+    ['Recuperación de inversión', m.paybackMeses.replace('.', ',')],
   ];
   return '\ufeff' + rows.map((r) => r.map(q).join(',')).join('\n');
 }
