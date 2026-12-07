@@ -20,12 +20,20 @@ import AppLayout from '../layouts/AppLayout.astro';
 
     <p id="day-note" class="rounded-xl bg-sun/35 px-3.5 py-2.5 text-sm font-semibold"></p>
 
+    <section id="map-box" class="card hidden space-y-3" aria-labelledby="map-h">
+      <div><h2 id="map-h" class="text-sm font-extrabold">Plano del club</h2><p class="text-xs muted">Elige un bloque y toca una cancha libre para reservarla.</p></div>
+      <div id="map-slots" class="no-scrollbar flex gap-2 overflow-x-auto pb-1" role="group" aria-label="Bloque horario del plano"></div>
+      <div id="map"></div>
+      <div id="map-legend"></div>
+    </section>
+
     <div id="slots" class="space-y-5" aria-live="polite"></div>
   </div>
 </AppLayout>
 
 <script>
-  import { getState, activeBookings, book, isCourtFree, isSlotPast, pointsFor, voucherExpired } from '../lib/store';
+  import { getState, activeBookings, book, isCourtFree, isSlotPast, pointsFor, voucherExpired, publishOpenMatch, type MatchLevel } from '../lib/store';
+  import { courtMapSvg, mapLegend } from '../lib/map';
   import { $, boot, esc, openSheet, qrSheet, shareBtns, toast } from '../lib/ui';
   import { icon } from '../lib/icons';
   import { COURTS, TARIFF, clp, dateKey, dayShort, fmtDateLong, fmtPts, isWeekend, parseDate, slotsFor, type Sport } from '../lib/rules';
@@ -88,6 +96,26 @@ import AppLayout from '../layouts/AppLayout.astro';
       ? `<section><h2 class="text-sm font-extrabold">${title}</h2><p class="mb-2 text-xs muted">${sub}</p><ul class="space-y-2.5">${items.join('')}</ul></section>` : '';
     const html = section('Horario valle', `Tarifa ${clp(TARIFF.valle)}${boost ? ' · Doble Bono Valle activo' : ''}`, groups.valle) + section('Horario punta', `Tarifa ${clp(TARIFF.punta)}`, groups.punta);
     $('#slots')!.innerHTML = html || `<p class="card text-center text-sm muted">Ya no quedan horarios para este día. Prueba con otro día.</p>`;
+    renderMap();
+  }
+
+  let mapStart = '';
+  function renderMap() {
+    const slots = slotsFor(date).filter((x) => !isSlotPast(date, x.start));
+    $('#map-box')!.classList.toggle('hidden', !slots.length);
+    if (!slots.length) return;
+    if (!slots.some((x) => x.start === mapStart)) mapStart = slots[0].start;
+    $('#map-slots')!.innerHTML = slots.map((x) => `<button type="button" class="chip shrink-0" data-mslot="${x.start}" aria-pressed="${x.start === mapStart}">${x.start}</button>`).join('');
+    $('#map')!.innerHTML = courtMapSvg(date, mapStart, { interactive: true });
+    $('#map-legend')!.innerHTML = mapLegend();
+  }
+  function pickFromMap(g: Element | null) {
+    const id = g?.getAttribute('data-map-court');
+    const st = g?.getAttribute('data-state');
+    if (!id || (st !== 'valle' && st !== 'punta')) return;
+    const sp: Sport = id.startsWith('T') ? 'Tenis' : 'Pádel';
+    if (sp !== sport) { sport = sp; persist(); render(); }
+    openPicker(mapStart, id);
   }
 
   boot({ render });
@@ -100,12 +128,23 @@ import AppLayout from '../layouts/AppLayout.astro';
     const b = (e.target as HTMLElement).closest<HTMLElement>('[data-date]');
     if (b) { date = b.dataset.date!; persist(); render(); $('#dates [aria-pressed="true"]')?.scrollIntoView({ inline: 'center', block: 'nearest' }); }
   });
+  $('#map-box')!.addEventListener('click', (e) => {
+    const t = e.target as HTMLElement;
+    const m = t.closest<HTMLElement>('[data-mslot]');
+    if (m) { mapStart = m.dataset.mslot!; renderMap(); return; }
+    pickFromMap(t.closest('[data-map-court]'));
+  });
+  $('#map-box')!.addEventListener('keydown', (e) => {
+    if (e.key !== 'Enter' && e.key !== ' ') return;
+    const g = (e.target as HTMLElement).closest('[data-map-court]');
+    if (g) { e.preventDefault(); pickFromMap(g); }
+  });
   $('#slots')!.addEventListener('click', (e) => {
     const b = (e.target as HTMLElement).closest<HTMLElement>('[data-slot]');
     if (b) openPicker(b.dataset.slot!);
   });
 
-  function openPicker(start: string) {
+  function openPicker(start: string, pre?: string) {
     const s = getState();
     const slot = slotsFor(date).find((x) => x.start === start)!;
     const courts = COURTS[sport];
@@ -113,7 +152,7 @@ import AppLayout from '../layouts/AppLayout.astro';
     const canDiscount = slot.tier === 'valle' && !isWeekend(date);
     const vouchers = canDiscount ? s.vouchers.filter((v) => v.status === 'activo' && v.rewardId === 1 && !voucherExpired(v)) : [];
     const firstFree = courts.find((c) => isCourtFree(date, start, c.id, slot.tier, s));
-    let court = firstFree?.id ?? '';
+    let court = pre && isCourtFree(date, start, pre, slot.tier, s) ? pre : (firstFree?.id ?? '');
     let useV = false;
     const price = () => TARIFF[slot.tier] - (useV ? 2500 : 0);
 
@@ -128,6 +167,10 @@ import AppLayout from '../layouts/AppLayout.astro';
             return `<button type="button" data-court="${c.id}" ${free ? '' : 'disabled'} aria-pressed="${c.id === court}" class="chip min-h-12 justify-center text-sm disabled:cursor-not-allowed disabled:bg-shell disabled:text-navy/50 disabled:line-through">${esc(c.name)}${free ? '' : ' (ocupada)'}</button>`; }).join('')}</div>
         </fieldset>
         ${vouchers.length ? `<label class="flex cursor-pointer items-start gap-3 rounded-xl border border-pitch/50 bg-white p-3 text-sm"><input id="use-v" type="checkbox" class="mt-0.5 size-5 accent-[#2e7d32]"><span><strong>Usar tu cupón de $2.500</strong><br><span class="muted">Código ${esc(vouchers[0].code)}. Se descuenta del total.</span></span></label>` : canDiscount ? '' : ''}
+        <div class="space-y-2 rounded-xl border border-line bg-white p-3">
+          <label class="flex cursor-pointer items-start gap-3 text-sm"><input id="pub" type="checkbox" class="mt-0.5 size-5 accent-[#2e7d32]"><span><strong>Publicar en Partidos Abiertos</strong> <span class="muted">(busco partner · +50 pts extra al completar)</span></span></label>
+          <div id="pub-box" class="hidden"><label for="pub-level" class="label">Nivel del partido</label><select id="pub-level" class="field"><option>Inicial</option><option selected>Intermedio</option><option>Avanzado</option></select></div>
+        </div>
         <div class="flex items-center justify-between rounded-xl bg-white px-4 py-3"><span class="text-sm font-semibold">Total a pagar en el club</span><strong id="total" class="text-xl font-extrabold tnum">${clp(price())}</strong></div>
         <p class="text-xs muted">Puedes cancelar sin costo hasta 2 horas antes. Si no llegas, no se acreditan puntos.</p>
         <button id="confirm" type="button" class="btn-pitch w-full py-3.5 text-[15px]">Confirmar reserva</button>
@@ -138,12 +181,16 @@ import AppLayout from '../layouts/AppLayout.astro';
       }));
       root.querySelector<HTMLInputElement>('#use-v')?.addEventListener('change', (e) => { useV = (e.target as HTMLInputElement).checked; root.querySelector('#total')!.textContent = clp(price()); });
       confirm.disabled = !court;
+      root.querySelector<HTMLInputElement>('#pub')!.addEventListener('change', (e) => root.querySelector('#pub-box')!.classList.toggle('hidden', !(e.target as HTMLInputElement).checked));
       confirm.addEventListener('click', () => {
         confirm.disabled = true;
         const res = book({ date, start, sport, court, voucherId: useV ? vouchers[0].id : undefined });
         if (!res.ok) { toast(res.msg, 'error'); close(); return; }
         const b = res.data!;
+        const wantsPub = root.querySelector<HTMLInputElement>('#pub')!.checked;
+        const published = wantsPub && publishOpenMatch(b.id, root.querySelector<HTMLSelectElement>('#pub-level')!.value as MatchLevel).ok;
         close();
+        if (published) toast('Publicamos tu partido en Partidos Abiertos.');
         qrSheet('¡Reserva confirmada!', b.code, `Muestra este QR en recepción al llegar y sumarás +${fmtPts(b.pts)} puntos.`, shareBtns(b.code));
       });
     });

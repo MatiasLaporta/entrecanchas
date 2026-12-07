@@ -19,6 +19,11 @@ export interface Voucher {
   createdAt: string; expiresAt: string; status: VoucherStatus;
 }
 export interface Entry { id: string; at: string; title: string; desc: string; pts: number; kind: 'gain' | 'spend' | 'pending' | 'info'; ref?: string }
+export type MatchLevel = 'Inicial' | 'Intermedio' | 'Avanzado';
+export interface OpenMatch {
+  id: string; host: string; level: MatchLevel; sport: Sport; court: string; date: string; start: string; end: string;
+  createdAt: string; bookingId?: string; mine: boolean; joined: boolean;
+}
 export interface ClubLog { at: string; text: string }
 export interface Validation { at: string; code: string; kind: 'Reserva' | 'Cupón'; detail: string; pts: number; remote: boolean }
 export interface State {
@@ -35,6 +40,8 @@ export interface State {
   bonusMonths: string[];
   referrals: number;
   csat: { at: string; score: number }[];
+  openMatches: OpenMatch[];
+  notifSeen: string[];
   club: {
     rules: Rules;
     stock: Record<number, number>;
@@ -60,7 +67,7 @@ function freshState(): State {
   REWARDS.forEach((r) => { if (r.stock !== null) stock[r.id] = r.stock; });
   return {
     v: 1, uid: uid('U'), profile: null, session: false, points: 0, lifetime: 0, bookings: [], vouchers: [], history: [],
-    recycle: [], bonusMonths: [], referrals: 0, csat: [],
+    recycle: [], bonusMonths: [], referrals: 0, csat: [], openMatches: [], notifSeen: [],
     club: { rules: { ...DEFAULT_RULES }, stock, blocks: [], log: [], usedCodes: [], validations: [], ballsBase: BASE.balls },
   };
 }
@@ -279,6 +286,7 @@ export function cancelBooking(id: string): Result {
   if (b.voucherId) { const v = s.vouchers.find((x) => x.id === b.voucherId); if (v && v.status === 'aplicado') v.status = 'activo'; }
   // Quita el registro "pendiente" de esa reserva.
   s.history = s.history.filter((h) => !(h.kind === 'pending' && h.ref === b.id));
+  s.openMatches = s.openMatches.filter((m) => m.bookingId !== b.id);
   addEntry({ title: 'Reserva cancelada', desc: `${courtName(b.court)}, ${fmtDateShort(b.date)} ${b.start} h${b.voucherId ? '. Tu cupón vuelve a estar activo.' : ''}`, pts: 0, kind: 'info' });
   commit();
   return ok('Reserva cancelada.');
@@ -479,6 +487,80 @@ export function simulateReferral(): Result<number> {
   return ok('Bono referido: +100 pts.', 100);
 }
 
+// ---------- Partidos abiertos ("falta 1 para jugar") ----------
+export const OPEN_MATCH_PTS = 50;
+function demoMatch(): OpenMatch {
+  const d = new Date(Date.now() + 86400000);
+  const date = dateKey(d);
+  const slot = slotsFor(date)[1];
+  return { id: 'OM-DEMO', host: 'Camila R.', level: 'Intermedio', sport: 'Pádel', court: 'P3', date, start: slot.start, end: slot.end, createdAt: nowIso(), mine: false, joined: false };
+}
+/** Partidas vigentes: las publicadas aquí, más una demo precargada si no hay otras abiertas. */
+export function openMatchList(s = getState()): OpenMatch[] {
+  const live = s.openMatches.filter((m) => parseDate(m.date, m.start).getTime() + 5400000 > Date.now());
+  const list = live.slice();
+  if (!live.some((m) => !m.joined) && !s.openMatches.some((m) => m.id === 'OM-DEMO')) list.push(demoMatch());
+  return list.sort((a, b) => parseDate(a.date, a.start).getTime() - parseDate(b.date, b.start).getTime());
+}
+export function publishOpenMatch(bookingId: string, level: MatchLevel): Result {
+  const s = getState();
+  const b = s.bookings.find((x) => x.id === bookingId && x.status === 'pendiente');
+  if (!b || !s.profile) return fail('Primero reserva una cancha.');
+  if (s.openMatches.some((m) => m.bookingId === bookingId)) return fail('Esa reserva ya está publicada.');
+  s.openMatches.unshift({ id: uid('M'), host: s.profile.name, level, sport: b.sport, court: b.court, date: b.date, start: b.start, end: b.end, createdAt: nowIso(), bookingId, mine: true, joined: false });
+  commit();
+  return ok('Publicamos tu partido en Partidos Abiertos.');
+}
+export function joinOpenMatch(id: string): Result<number> {
+  const s = getState();
+  if (!s.profile) return fail('Crea tu cuenta para unirte.');
+  const m = openMatchList(s).find((x) => x.id === id);
+  if (!m) return fail('Esa partida ya no está disponible.');
+  if (m.mine) return fail('Esa partida es tuya: espera a que se una alguien.');
+  if (m.joined) return fail('Ya tienes cupo en esa partida.');
+  const stored = s.openMatches.find((x) => x.id === id);
+  if (stored) stored.joined = true; else s.openMatches.push({ ...m, joined: true });
+  credit(OPEN_MATCH_PTS);
+  addEntry({ title: 'Partido abierto completado', desc: `Cupo con ${m.host}: ${courtName(m.court)}, ${fmtDateShort(m.date)} ${m.start} h`, pts: OPEN_MATCH_PTS, kind: 'gain' });
+  commit();
+  return ok(`Cupo confirmado con ${m.host}: +${OPEN_MATCH_PTS} pts.`, OPEN_MATCH_PTS);
+}
+
+// ---------- Notificaciones y racha ----------
+export interface Notif { id: string; title: string; text: string; kind: 'info' | 'pending' | 'gain' | 'bonus' }
+export function notifications(s = getState()): Notif[] {
+  if (!s.profile) return [];
+  const out: Notif[] = [];
+  const pend = s.bookings.filter((b) => b.status === 'pendiente').sort((a, b) => bookingStart(a).getTime() - bookingStart(b).getTime());
+  pend.forEach((b) => out.push({ id: `pend-${b.id}`, kind: 'pending', title: `Reserva ${b.code} pendiente de QR`, text: `${courtName(b.court)}, ${fmtDateShort(b.date)} ${b.start} h. Muestra tu QR en recepción para sumar ${b.pts} pts.` }));
+  const m = monthlyMatches(s);
+  if (m < RECURRENCE_TARGET) {
+    out.push({ id: `bonus-${monthKey(new Date())}-${m}`, kind: 'bonus', title: 'Bono mensual en juego', text: `Te ${RECURRENCE_TARGET - m === 1 ? 'falta 1 partido' : `faltan ${RECURRENCE_TARGET - m} partidos`} validados este mes para ganar +${s.club.rules.recurrencia} pts.` });
+  }
+  s.history.filter((h) => h.kind === 'gain' && h.pts > 0).slice(0, 4).forEach((h) => out.push({ id: `h-${h.id}`, kind: 'gain', title: `+${h.pts} pts acreditados`, text: `${h.title}. ${h.desc}` }));
+  out.push({ id: 'welcome', kind: 'info', title: `¡Bienvenido, ${s.profile.name}!`, text: 'Reserva en horario valle, valida tu QR en recepción y canjea tus puntos por premios.' });
+  return out;
+}
+export const unreadNotifs = (s = getState()) => notifications(s).filter((n) => !s.notifSeen.includes(n.id));
+export function markNotifsSeen() {
+  const s = getState();
+  const ids = notifications(s).map((n) => n.id);
+  if (ids.every((i) => s.notifSeen.includes(i))) return;
+  s.notifSeen = Array.from(new Set([...s.notifSeen, ...ids])).slice(-80);
+  commit();
+}
+
+/** Semanas consecutivas (lun–dom) con al menos un partido validado; la semana en curso cuenta si ya jugaste. */
+export function weeklyStreak(s = getState()): number {
+  const wk = (d: Date) => Math.floor((Date.UTC(d.getFullYear(), d.getMonth(), d.getDate()) / 86400000 + 3) / 7);
+  const weeks = new Set(s.bookings.filter((b) => b.status === 'validada').map((b) => wk(parseDate(b.date))));
+  let w = wk(new Date());
+  if (!weeks.has(w)) w -= 1;
+  let n = 0;
+  while (weeks.has(w)) { n++; w--; }
+  return n;
+}
+
 // ---------- Encuesta CSAT ----------
 /** La tarjeta se ofrece si hay una reserva validada o un canje y aún no se respondió. */
 export function csatPending(s = getState()): boolean {
@@ -496,13 +578,17 @@ export function csatAvg(s = getState()): { avg: number; n: number } | null {
 }
 
 // ---------- Cierre y liquidación B2B ----------
+export function settlementFigures() {
+  const k = kpis();
+  const net = k.netIncome;
+  const gross = net / (1 - COMMISSION);
+  return { bookings: k.bookingsMonth, gross, commission: gross - net, net };
+}
 export function settlementCsv(): string {
   const s = getState();
   const k = kpis();
   const q = (v: string | number) => `"${String(v).replace(/"/g, '""')}"`;
-  const net = k.netIncome;
-  const gross = net / (1 - COMMISSION);
-  const commission = gross - net;
+  const { gross, commission, net } = settlementFigures();
   const rows: (string | number)[][] = [
     ['Cierre y liquidación — Club Los Domos / Entre Canchas'],
     ['Generado', new Date().toLocaleString('es-CL')],

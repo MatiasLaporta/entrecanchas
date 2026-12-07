@@ -12,7 +12,10 @@ import { icon } from '../lib/icons';
           <p id="wallet-pts" data-bind="points" class="mt-1 text-4xl font-extrabold leading-none text-sun tnum">0 pts</p>
           <p class="mt-1.5 text-sm text-mist/85">Puedes canjear <strong data-bind="clp" class="tnum"></strong></p>
         </div>
-        <span class="rounded-full bg-pitch px-3 py-1 text-xs font-bold text-white" data-bind="level">Novato</span>
+        <div class="flex flex-col items-end gap-1.5">
+          <span class="rounded-full bg-pitch px-3 py-1 text-xs font-bold text-white" data-bind="level">Novato</span>
+          <span id="streak" class="rounded-full bg-sun px-3 py-1 text-xs font-bold text-navy"></span>
+        </div>
       </div>
       <div class="mt-5 space-y-3 border-t border-mist/20 pt-4">
         <div>
@@ -39,6 +42,12 @@ import { icon } from '../lib/icons';
         <button id="btn-recycle" type="button" class="btn-pitch"><span set:html={icon('qr', 'size-4')} /> Escanear</button>
         <button id="btn-totem" type="button" class="min-h-11 text-xs font-bold underline underline-offset-2">Ver QR del tótem</button>
       </div>
+    </section>
+
+    <!-- Partidos abiertos -->
+    <section class="card space-y-3" aria-labelledby="om-h">
+      <div><h2 id="om-h" class="text-sm font-extrabold">Partidos abiertos en Los Domos</h2><p class="text-xs muted">Falta 1 para jugar: únete y suma +50 pts al completar la cancha.</p></div>
+      <ul id="open-matches" class="space-y-2"></ul>
     </section>
 
     <!-- Encuesta CSAT -->
@@ -82,10 +91,10 @@ import { icon } from '../lib/icons';
 </AppLayout>
 
 <script>
-  import { getState, levelInfo, monthlyMatches, activeBookings, bookingStart, scanCode, ballsToday, RECYCLE_CODE, referralCode, simulateReferral, csatPending, rateCsat } from '../lib/store';
+  import { getState, levelInfo, monthlyMatches, activeBookings, bookingStart, scanCode, ballsToday, RECYCLE_CODE, referralCode, simulateReferral, csatPending, rateCsat, weeklyStreak, openMatchList, joinOpenMatch } from '../lib/store';
   import { $, boot, entryRow, esc, openSheet, qrSheet, qrFullBtn, toast, onAction, openScanner } from '../lib/ui';
   import { icon } from '../lib/icons';
-  import { REWARDS, RECURRENCE_TARGET, fmtDateLong, courtName, fmtPts, MAX_BALLS_PER_DAY, BALLS_PER_BONUS } from '../lib/rules';
+  import { REWARDS, RECURRENCE_TARGET, fmtDateShort, fmtDateLong, courtName, fmtPts, MAX_BALLS_PER_DAY, BALLS_PER_BONUS } from '../lib/rules';
 
   function render() {
     const s = getState();
@@ -102,6 +111,15 @@ import { icon } from '../lib/icons';
     $('#lvl-bar')!.style.width = `${lv.progress}%`;
     $('#lvl-prog')!.setAttribute('aria-valuenow', String(Math.round(lv.progress)));
     $('#ref-code')!.textContent = referralCode();
+    const st = weeklyStreak(s);
+    $('#streak')!.textContent = st ? `Racha: ${st} ${st === 1 ? 'semana seguida' : 'semanas seguidas'}` : 'Racha: juega esta semana';
+    $('#open-matches')!.innerHTML = openMatchList(s).map((m) => `<li class="rounded-xl border border-line bg-white p-3">
+        <div class="flex items-start justify-between gap-2"><div class="min-w-0"><p class="text-sm font-extrabold">${esc(m.host)}${m.mine ? ' (tú)' : ''} busca partner</p>
+          <p class="text-xs muted tnum">${esc(courtName(m.court))}, ${esc(fmtDateShort(m.date))} ${m.start}–${m.end} h</p></div><span class="badge shrink-0 bg-shell text-navy">${esc(m.level)}</span></div>
+        <div class="mt-2 grid grid-cols-2 gap-2">${m.joined ? `<span class="badge justify-center bg-pitch/15 py-2 text-pitch">${icon('check', 'size-3.5')} Cupo confirmado</span>`
+          : m.mine ? `<span class="badge justify-center bg-sun/40 py-2 text-navy">Esperando partner</span>`
+          : `<button type="button" class="btn-pitch min-h-11 text-xs" data-action="join" data-id="${m.id}">Unirme al partido</button>`}
+          <button type="button" class="btn-ghost min-h-11 text-xs" data-action="wa-match" data-id="${m.id}">Coordinar por WhatsApp</button></div></li>`).join('');
     const cs = $('#csat')!;
     cs.classList.toggle('hidden', !csatPending(s));
     if (csatPending(s) && !cs.firstChild) {
@@ -140,6 +158,11 @@ import { icon } from '../lib/icons';
   boot({ render });
 
   onAction(document, (a, el) => {
+    if (a === 'join') { const r = joinOpenMatch(el.dataset.id!); toast(r.msg, r.ok ? 'ok' : 'error'); }
+    if (a === 'wa-match') {
+      const m = openMatchList().find((x) => x.id === el.dataset.id);
+      if (m) window.open(`https://wa.me/?text=${encodeURIComponent(`¡Hola ${m.host}! Soy ${getState().profile?.name ?? ''} de Entre Canchas. Quiero jugar ${m.sport} el ${fmtDateLong(m.date)} a las ${m.start} (${courtName(m.court)}, Club Los Domos, Lampa).`)}`, '_blank', 'noopener');
+    }
     if (a === 'csat') { const r = rateCsat(Number(el.dataset.n)); toast(r.msg, r.ok ? 'ok' : 'error'); }
     if (a === 'show-qr') {
       const b = getState().bookings.find((x) => x.id === el.dataset.id);

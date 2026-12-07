@@ -26,7 +26,7 @@ import AppLayout from '../layouts/AppLayout.astro';
 
 <script>
   import { getState, cancelBooking, canCancel, bookingStart, validateBooking } from '../lib/store';
-  import { $, $$, boot, entryRow, esc, openSheet, qrSheet, qrFullBtn, shareBtns, toast, onAction } from '../lib/ui';
+  import { $, $$, boot, entryRow, esc, openSheet, qrSheet, qrFullBtn, shareBtns, printReceipt, toast, onAction } from '../lib/ui';
   import { icon } from '../lib/icons';
   import { courtName, fmtDateLong, fmtPts, clp } from '../lib/rules';
 
@@ -64,7 +64,8 @@ import AppLayout from '../layouts/AppLayout.astro';
           ${canCancel(b) ? '' : '<p class="mt-2 text-xs muted">Ya no se puede cancelar (menos de 2 horas para el partido).</p>'}
           <div class="mt-2 grid gap-2">${qrFullBtn(b.code)}${shareBtns(b.code)}</div>
           <button type="button" class="mt-2 w-full rounded-lg py-2 text-xs font-bold underline underline-offset-2" data-action="demo-validate" data-id="${b.id}">Simular llegada: recepción valida mi QR</button>` : ''}
-        ${b.status === 'validada' ? `<p class="mt-2 text-xs font-bold text-pitch tnum">+${fmtPts(b.pts)} pts acreditados</p>` : ''}</li>`;
+        ${b.status === 'validada' ? `<p class="mt-2 text-xs font-bold text-pitch tnum">+${fmtPts(b.pts)} pts acreditados</p>` : ''}
+        ${b.status !== 'cancelada' ? `<button type="button" class="btn-ghost mt-2 min-h-11 w-full text-xs" data-action="receipt" data-id="${b.id}">Comprobante PDF</button>` : ''}</li>`;
     }).join('') : `<li class="card text-center text-sm muted">Aún no tienes reservas. <a href="/reservar/" class="font-bold underline">Reserva tu primera cancha.</a></li>`;
   }
 
@@ -78,6 +79,7 @@ import AppLayout from '../layouts/AppLayout.astro';
     const b = getState().bookings.find((x) => x.id === el.dataset.id);
     if (!b) return;
     if (a === 'qr') qrSheet('Tu reserva', b.code, `${courtName(b.court)}, ${fmtDateLong(b.date)}, ${b.start} h.`);
+    if (a === 'receipt') printReceipt(b);
     if (a === 'cancel') openSheet('¿Cancelar la reserva?', `
       <p class="text-sm">${esc(courtName(b.court))}, ${esc(fmtDateLong(b.date))}, ${b.start} h.${b.voucherId ? ' Tu cupón de descuento volverá a estar activo.' : ''}</p>
       <div class="mt-4 grid grid-cols-2 gap-2.5"><button type="button" class="btn-ghost" id="no">Mantener</button><button type="button" class="btn-navy" id="yes">Cancelar reserva</button></div>`,

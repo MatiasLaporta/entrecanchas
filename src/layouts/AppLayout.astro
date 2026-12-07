@@ -48,7 +48,7 @@ const desc = 'Reserva canchas de pádel y tenis en Club Los Domos, suma puntos p
       </aside>
 
       <!-- Carcasa de la app -->
-      <div class={`relative flex min-h-dvh w-full flex-col bg-shell lg:shadow-[0_20px_50px_rgba(26,43,86,.18)] ${wide ? "max-w-[440px] lg:max-w-4xl" : "max-w-[440px]"}`}>
+      <div id="app-shell" class={`relative flex min-h-dvh w-full flex-col bg-shell lg:shadow-[0_20px_50px_rgba(26,43,86,.18)] ${wide ? "max-w-[440px] lg:max-w-4xl" : "max-w-[440px]"}`}>
         <div id="toast" role="status" aria-live="polite" class="fixed left-1/2 top-4 z-[70] hidden max-w-[400px] -translate-x-1/2 items-center gap-2 rounded-xl border border-[#F3CD74] bg-navy px-4 py-2.5 text-sm font-semibold text-mist shadow-xl"></div>
 
         {chrome && (
@@ -62,6 +62,10 @@ const desc = 'Reserva canchas de pádel y tenis en Club Los Domos, suma puntos p
                 </span>
               </a>
               <div class="flex items-center gap-3">
+                <button id="bell" type="button" class="relative grid size-10 place-items-center rounded-full bg-mist/15" aria-label="Notificaciones" aria-expanded="false" aria-controls="notif-panel">
+                  <span set:html={icon('bell', 'size-5')} />
+                  <span data-bind="notif-count" class="absolute -right-1 -top-1 hidden min-w-5 rounded-full bg-sun px-1 text-center text-[11px] font-extrabold leading-5 text-navy tnum">0</span>
+                </button>
                 <div class="text-right">
                   <p data-bind="points" class="text-lg font-extrabold leading-tight text-sun tnum">0 pts</p>
                   <p class="text-[11px] text-mist/80">Equivale a <span data-bind="clp" class="tnum">$0</span></p>
@@ -71,6 +75,8 @@ const desc = 'Reserva canchas de pádel y tenis en Club Los Domos, suma puntos p
             </div>
           </header>
         )}
+
+        {chrome && <div id="notif-panel" role="region" aria-label="Notificaciones" class="no-print absolute inset-x-3 top-[84px] z-50 hidden max-h-[60dvh] overflow-auto rounded-2xl border border-line bg-white p-3 shadow-xl"></div>}
 
         <main id="main" class={chrome ? 'flex-1 px-5 pb-8 pt-5' : 'flex-1'}>
           <slot />

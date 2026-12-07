@@ -1,6 +1,6 @@
 import qrcode from 'qrcode-generator';
 import jsQR from 'jsqr';
-import { getState, subscribe, levelInfo, isClubSession, qrPayload, referralCode, type Booking } from './store';
+import { getState, subscribe, levelInfo, isClubSession, qrPayload, referralCode, notifications, unreadNotifs, markNotifsSeen, type Booking } from './store';
 import { fmtPts, clp, ptsToClp, courtName, fmtDateLong } from './rules';
 import { icon } from './icons';
 
@@ -254,6 +254,40 @@ export function qrSheet(title: string, code: string, subtitle: string, extra = '
   `);
 }
 
+// ---------- Comprobante imprimible (PDF) ----------
+export const LOGO_SVG = `<svg class="size-12" viewBox="0 0 48 48" role="img" aria-label="Entre Canchas"><rect width="48" height="48" rx="12" fill="#1A2B56"/><rect x="1.5" y="1.5" width="45" height="45" rx="10.5" fill="none" stroke="#F3CD74" stroke-width="2"/><circle cx="24" cy="24" r="12" fill="#F3CD74"/><path d="M13.5 18.5c6 1.5 10.5 6.3 10.5 12.5M34.5 29.5C28.5 28 24 23.2 24 17" fill="none" stroke="#1A2B56" stroke-width="2.2" stroke-linecap="round"/></svg>`;
+
+/** Vista limpia del comprobante: se imprime o se guarda como PDF desde el diálogo del navegador. */
+export function printReceipt(b: Booking) {
+  document.getElementById('print-receipt')?.remove();
+  const s = getState();
+  const row = (k: string, v: string) => `<div class="flex justify-between gap-4 border-b border-line py-2"><dt class="font-semibold">${esc(k)}</dt><dd class="text-right font-bold tnum">${esc(v)}</dd></div>`;
+  const status = b.status === 'validada' ? 'Asistencia validada' : 'Pendiente de validación QR';
+  const o = document.createElement('div');
+  o.id = 'print-receipt';
+  o.className = 'fixed inset-0 z-[90] overflow-auto bg-shell p-4';
+  o.innerHTML = `<div class="no-print mx-auto mb-3 flex max-w-xl gap-2"><button type="button" class="btn-navy flex-1" data-r="print">Imprimir / Guardar PDF</button><button type="button" class="btn-ghost" data-r="close">Cerrar</button></div>
+    <article class="receipt mx-auto max-w-xl rounded-2xl border border-line bg-white p-6">
+      <header class="flex items-center gap-3 border-b-4 border-navy pb-4">${LOGO_SVG}<div><p class="text-xs font-bold text-pitch">Club de Pádel y Tenis Los Domos, Lampa</p><h1 class="text-2xl font-extrabold">Comprobante de reserva</h1></div></header>
+      <dl class="mt-4 text-sm">
+        ${row('Código', `#${b.code}`)}${row('Jugador', s.profile?.name ?? '')}${row('Deporte', b.sport)}${row('Cancha', courtName(b.court))}
+        ${row('Fecha', fmtDateLong(b.date))}${row('Horario', `${b.start} – ${b.end} h`)}${row('Total a pagar en el club', clp(b.price))}
+        ${row('Puntos al validar', `${fmtPts(b.pts)} pts`)}${row('Estado', status)}${row('Emitido', new Date().toLocaleString('es-CL'))}
+      </dl>
+      <div class="mx-auto mt-5 w-48">${qrSvg(qrPayload(b.code))}</div>
+      <p class="mt-2 text-center text-2xl font-extrabold tracking-wider tnum">#${esc(b.code)}</p>
+      <p class="mt-1 text-center text-xs muted">Presenta este código en recepción. Entre Canchas · entrecanchas.matiaslaporta.com</p>
+    </article>`;
+  const close = () => { o.remove(); document.body.classList.remove('printing-receipt'); };
+  o.addEventListener('click', (e) => {
+    const t = (e.target as HTMLElement).closest<HTMLElement>('[data-r]');
+    if (t?.dataset.r === 'close') close();
+    if (t?.dataset.r === 'print') window.print();
+  });
+  document.body.appendChild(o);
+  document.body.classList.add('printing-receipt');
+}
+
 // ---------- Cabecera, navegación y arranque común ----------
 export function fillHeader() {
   const s = getState();
@@ -262,12 +296,38 @@ export function fillHeader() {
   $$('[data-bind="name"]').forEach((el) => (el.textContent = s.profile?.name ?? ''));
   $$('[data-bind="initial"]').forEach((el) => (el.textContent = (s.profile?.name ?? '?').trim().charAt(0).toUpperCase()));
   $$('[data-bind="level"]').forEach((el) => (el.textContent = levelInfo(s.lifetime).name));
+  const unread = unreadNotifs(s).length;
+  $$('[data-bind="notif-count"]').forEach((el) => { el.textContent = unread > 9 ? '9+' : String(unread); el.classList.toggle('hidden', !unread); });
+  $('#bell')?.setAttribute('aria-label', unread ? `Notificaciones, ${unread} sin leer` : 'Notificaciones');
 }
 
 export function registerServiceWorker() {
   if ('serviceWorker' in navigator && location.protocol !== 'file:') {
     navigator.serviceWorker.register('/sw.js').catch(() => { /* sin caché offline: la app sigue funcionando */ });
   }
+}
+
+// ---------- Campana de notificaciones ----------
+function initBell() {
+  const bell = $('#bell'), panel = $('#notif-panel');
+  if (!bell || !panel) return;
+  const close = () => { panel.classList.add('hidden'); bell.setAttribute('aria-expanded', 'false'); };
+  bell.addEventListener('click', (e) => {
+    e.stopPropagation();
+    if (!panel.classList.contains('hidden')) { close(); return; }
+    const s = getState();
+    const fresh = new Set(unreadNotifs(s).map((n) => n.id));
+    const list = notifications(s);
+    const ico: Record<string, string> = { info: 'info', pending: 'qr', gain: 'checkCircle', bonus: 'trophy' };
+    panel.innerHTML = `<h2 class="px-1 pb-2 text-sm font-extrabold">Notificaciones</h2>` + (list.length
+      ? `<ul class="space-y-2">${list.map((n) => `<li class="flex gap-3 rounded-xl p-2.5 ${fresh.has(n.id) ? 'bg-sun/30' : 'bg-shell'}"><span class="mt-0.5 text-pitch">${icon(ico[n.kind], 'size-5')}</span><span class="min-w-0"><span class="block text-sm font-bold">${esc(n.title)}${fresh.has(n.id) ? ' <span class="badge bg-sun text-navy">Nueva</span>' : ''}</span><span class="block text-xs muted">${esc(n.text)}</span></span></li>`).join('')}</ul>`
+      : '<p class="p-2 text-sm muted">Aún no tienes notificaciones.</p>');
+    panel.classList.remove('hidden');
+    bell.setAttribute('aria-expanded', 'true');
+    markNotifsSeen();
+  });
+  document.addEventListener('click', (e) => { if (!panel.contains(e.target as Node)) close(); });
+  document.addEventListener('keydown', (e) => { if (e.key === 'Escape') close(); });
 }
 
 interface BootOpts { auth?: 'player' | 'none' | 'club'; render: () => void }
@@ -283,6 +343,7 @@ export function boot({ auth = 'player', render }: BootOpts) {
   d?.addEventListener('click', (e) => { if (e.target === d) d.close(); });
   $('#sheet-close')?.addEventListener('click', () => d?.close());
 
+  initBell();
   const run = () => { fillHeader(); render(); };
   run();
   subscribe(run);

@@ -73,3 +73,26 @@ dialog.sheet[open] { animation: sheet-in .22s ease-out; }
   *, ::before, ::after { animation-duration: .001ms !important; transition-duration: .001ms !important; }
 }
 
+
+/* ---------- Impresión: documento ejecutivo blanco / azul marino ---------- */
+.print-only { display: none; }
+@media print {
+  @page { size: A4; margin: 14mm; }
+  html, body { background: none !important; color: var(--color-navy) !important; }
+  * { -webkit-print-color-adjust: exact; print-color-adjust: exact; box-shadow: none !important; }
+  /* Oculta navegación, botones, avisos, diálogos y el panel lateral de escritorio */
+  nav, aside, dialog, #toast, #notif-panel, #bell, button, summary, .no-print, #tabs, #qr-full, #app-shell > header, main > header { display: none !important; }
+  .print-only { display: block !important; }
+  body > div { max-width: none !important; padding: 0 !important; display: block !important; }
+  #app-shell { max-width: none !important; width: 100% !important; background: none !important; }
+  #dash { padding: 0 !important; display: block !important; }
+  #panel { display: block !important; }
+  #panel > * { break-inside: avoid; margin-bottom: 10px; }
+  .card { background: none !important; border: 1px solid var(--color-navy) !important; }
+  details > * { display: block !important; }
+  /* Comprobante de reserva: solo el documento */
+  body.printing-receipt > :not(#print-receipt) { display: none !important; }
+  #print-receipt { position: static !important; background: none !important; padding: 0 !important; overflow: visible !important; }
+  #print-receipt .receipt { border: 0 !important; max-width: none !important; background: none !important; }
+  #print-receipt .receipt header { display: flex !important; }
+}

@@ -42,6 +42,9 @@ import { icon } from '../lib/icons';
 
   <!-- Panel -->
   <div id="dash" class="hidden px-5 pb-24 pt-5 lg:px-8">
+    <header class="print-only mb-4 border-b-4 border-navy pb-3" aria-hidden="true">
+      <div class="flex items-center gap-3"><Logo class="size-12" /><div><p class="text-xs font-bold text-pitch">Club de Pádel y Tenis Los Domos, Lampa</p><h1 class="text-2xl font-extrabold">Reporte ejecutivo del piloto Entre Canchas</h1><p id="print-date" class="text-xs"></p></div></div>
+    </header>
     <div class="mb-4 grid grid-cols-4 gap-1 rounded-xl bg-shell p-1" role="tablist" aria-label="Secciones del panel" id="tabs">
       <button type="button" role="tab" data-tab="resumen" class="min-h-10 rounded-lg text-xs font-bold aria-selected:bg-navy aria-selected:text-mist">Resumen</button>
       <button type="button" role="tab" data-tab="recepcion" class="min-h-10 rounded-lg text-xs font-bold aria-selected:bg-navy aria-selected:text-mist">Recepción</button>
@@ -55,10 +58,11 @@ import { icon } from '../lib/icons';
 <script>
   import {
     getState, kpis, setRules, setStock, blockSlot, unblockSlot, validateBooking, validateVoucher, bookingStart,
-    addMemberRole, isClubSession, stockOf, setCookie, scanCode, settlementCsv, csatAvg,
+    addMemberRole, isClubSession, stockOf, setCookie, scanCode, settlementCsv, settlementFigures, csatAvg,
   } from '../lib/store';
   import { $, $$, boot, downloadFile, esc, toast, onAction, openScanner } from '../lib/ui';
   import { icon } from '../lib/icons';
+  import { courtMapSvg, mapLegend } from '../lib/map';
   import {
     ALL_COURTS, BASE, REWARDS, clp, courtName, dateKey, fmtDateShort, fmtPts, slotsFor, slotKey, parseDate, COMMISSION,
   } from '../lib/rules';
@@ -78,6 +82,21 @@ import { icon } from '../lib/icons';
     const row = (l: string, v: string, strong = false) => `<div class="flex justify-between gap-3 ${strong ? 'border-t border-line pt-2 font-extrabold' : ''}"><dt>${l}</dt><dd class="tnum ${strong ? 'text-base' : 'font-bold'}">${v}</dd></div>`;
     return `<dl class="space-y-1.5 text-sm">${row('Ingreso bruto generado para el club', clp(gross))}${row('Costo de puntos valle (250 pts = $2.500 por reserva)', '−' + clp(pts))}${row(`Comisión Entre Canchas (${Math.round(COMMISSION * 100)} % + ${clp(BASE.subscription)} SaaS)`, '−' + clp(fee))}${row('Ingreso neto adicional para el club', clp(net), true)}</dl>
       <p class="mt-3 flex items-center gap-2 rounded-lg px-3 py-2 text-sm font-bold ${reached ? 'bg-pitch text-mist' : 'bg-sun/40 text-navy'}" role="status">${icon(reached ? 'checkCircle' : 'info', 'size-4')} ${reached ? `Punto de equilibrio alcanzado (≥ ${BASE.breakEvenBookings} reservas/mes)` : `Faltan ${BASE.breakEvenBookings - simBookings} reservas/mes para el punto de equilibrio`}</p>`;
+  }
+  function settlementCard() {
+    const f = settlementFigures();
+    const row = (l: string, v: string, strong = false) => `<div class="flex justify-between gap-3 ${strong ? 'border-t border-line pt-2 font-extrabold' : ''}"><dt>${l}</dt><dd class="tnum ${strong ? '' : 'font-bold'}">${v}</dd></div>`;
+    return `<section class="card lg:col-span-2" aria-labelledby="liq-h"><h2 id="liq-h" class="text-sm font-extrabold">Liquidación del mes</h2>
+      <dl class="mt-2 space-y-1.5 text-sm">${row('Reservas del mes', String(f.bookings))}${row('Ingreso bruto', clp(f.gross))}${row(`Comisión Entre Canchas (${Math.round(COMMISSION * 100)} %)`, '−' + clp(f.commission))}${row('Ingreso neto Club Los Domos', clp(f.net), true)}</dl></section>`;
+  }
+  function liveSlot() {
+    const now = Date.now();
+    for (let i = 0; i < 4; i++) {
+      const d = dateKey(new Date(now + i * 86400000));
+      const slot = slotsFor(d).find((x) => parseDate(d, x.end).getTime() > now);
+      if (slot) return { d, slot, live: parseDate(d, slot.start).getTime() <= now };
+    }
+    return null;
   }
   function simulator() {
     return `<details id="sim" class="card lg:col-span-2" ${simOpen ? 'open' : ''}>
@@ -144,7 +163,11 @@ import { icon } from '../lib/icons';
         <p class="mt-2 text-xs muted">Comisión de ${Math.round(COMMISSION * 100)} % por reserva más ${clp(BASE.subscription)} de suscripción mensual.</p>
       </section>
       ${simulator()}
-      <button type="button" data-action="csv" class="btn-navy w-full lg:col-span-2">Descargar cierre y liquidación (CSV)</button>`;
+      ${settlementCard()}
+      <div class="no-print grid gap-2 lg:col-span-2 lg:grid-cols-2">
+        <button type="button" data-action="csv" class="btn-navy w-full">Descargar cierre y liquidación (CSV)</button>
+        <button type="button" data-action="print" class="btn-ghost w-full">Exportar Reporte Ejecutivo (PDF)</button>
+      </div>`;
   }
 
   function pending() {
@@ -197,7 +220,11 @@ import { icon } from '../lib/icons';
     const slots = slotsFor(blockDate);
     const dates = Array.from({ length: 14 }, (_, i) => dateKey(new Date(Date.now() + i * 86400000)));
     const blocks = s.club.blocks.map((k) => { const [d, st, c] = k.split('|'); return { k, d, st, c }; });
+    const ls = liveSlot();
+    const mapCard = ls ? `<section class="card space-y-2" aria-labelledby="map-h"><h2 id="map-h" class="text-sm font-extrabold">Plano en tiempo real</h2>
+        <p class="text-xs muted">${ls.live ? 'Ahora' : 'Próximo bloque'}: ${esc(fmtDateShort(ls.d))}, ${ls.slot.start}–${ls.slot.end} h</p>${courtMapSvg(ls.d, ls.slot.start)}${mapLegend()}</section>` : '';
     return `
+      ${mapCard}
       <section class="card flex items-center justify-between gap-3" aria-labelledby="totem-h">
         <div><h2 id="totem-h" class="text-sm font-extrabold">Vista tótem Punto Limpio</h2><p class="text-xs muted">Pantalla para tablet con el QR de reciclaje.</p></div>
         <a href="/totem/" class="btn-ghost min-h-11 shrink-0 text-xs">Abrir /totem/</a>
@@ -304,6 +331,11 @@ import { icon } from '../lib/icons';
       });
     }
     if (a === 'stock') { const id = Number(el.dataset.id); const r = REWARDS.find((x) => x.id === id)!; setStock(id, (stockOf(r) ?? 0) + Number(el.dataset.d)); }
+    if (a === 'print') {
+      tab = 'resumen'; simOpen = true; (document.activeElement as HTMLElement)?.blur?.(); render();
+      $('#print-date')!.textContent = `Emitido el ${new Date().toLocaleString('es-CL')} · Liquidación con comisión del ${Math.round(COMMISSION * 100)} %`;
+      setTimeout(() => window.print(), 80);
+    }
     if (a === 'csv') { downloadFile(`cierre-liquidacion-${dateKey(new Date())}.csv`, settlementCsv()); toast('Descargamos el cierre y liquidación.'); }
     if (a === 'unblock') unblockSlot(el.dataset.k!);
   });
