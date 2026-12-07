@@ -55,9 +55,9 @@ import { icon } from '../lib/icons';
 <script>
   import {
     getState, kpis, setRules, setStock, blockSlot, unblockSlot, validateBooking, validateVoucher, bookingStart,
-    addMemberRole, isClubSession, stockOf, setCookie,
+    addMemberRole, isClubSession, stockOf, setCookie, scanCode,
   } from '../lib/store';
-  import { $, $$, boot, esc, toast, onAction, openSheet, runScan, viewfinderHtml } from '../lib/ui';
+  import { $, $$, boot, esc, toast, onAction, openScanner } from '../lib/ui';
   import { icon } from '../lib/icons';
   import {
     ALL_COURTS, BASE, REWARDS, clp, courtName, dateKey, fmtDateShort, fmtPts, slotsFor, slotKey, parseDate, COMMISSION,
@@ -255,13 +255,12 @@ import { icon } from '../lib/icons';
   onAction(panel, (a, el) => {
     if (a === 'val') validate(el.dataset.code!);
     if (a === 'scan') {
-      const s = getState();
-      const b = s.bookings.find((x) => x.status === 'pendiente');
-      const v = s.vouchers.find((x) => x.status === 'activo');
-      const code = b?.code ?? v?.code;
-      if (!code) { toast('No hay reservas ni cupones pendientes para escanear.', 'error'); return; }
-      openSheet('Escanear con cámara', viewfinderHtml('Apunta al QR del jugador') + '<p class="mt-2 text-center text-xs muted">Simulación: lee la última reserva pendiente o el cupón activo.</p>', (root, close) =>
-        runScan(root, close, () => (code.startsWith('LD-') ? validateBooking(code) : validateVoucher(code))));
+      openScanner({
+        title: 'Escanear con cámara',
+        hint: 'Apunta al QR del jugador',
+        onCode: scanCode,
+        demoCode: () => { const s = getState(); return s.bookings.find((x) => x.status === 'pendiente')?.code ?? s.vouchers.find((x) => x.status === 'activo')?.code ?? null; },
+      });
     }
     if (a === 'stock') { const id = Number(el.dataset.id); const r = REWARDS.find((x) => x.id === id)!; setStock(id, (stockOf(r) ?? 0) + Number(el.dataset.d)); }
     if (a === 'unblock') unblockSlot(el.dataset.k!);

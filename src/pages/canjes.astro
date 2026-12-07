@@ -20,7 +20,7 @@ import AppLayout from '../layouts/AppLayout.astro';
 
 <script>
   import { getState, redeem, stockOf, voucherExpired, type Voucher } from '../lib/store';
-  import { $, boot, esc, openSheet, qrSheet, toast, onAction } from '../lib/ui';
+  import { $, boot, esc, openSheet, qrSheet, qrFullBtn, toast, onAction } from '../lib/ui';
   import { icon } from '../lib/icons';
   import { REWARDS, fmtDateShort, fmtPts, clp, ptsToClp } from '../lib/rules';
 
@@ -53,14 +53,14 @@ import AppLayout from '../layouts/AppLayout.astro';
       const st = exp ? ['Vencido', 'bg-slate-200 text-navy/70'] : v.status === 'activo' ? ['Activo', 'bg-pitch text-white'] : v.status === 'aplicado' ? ['En una reserva', 'bg-sun text-navy'] : ['Entregado', 'bg-slate-200 text-navy/70'];
       return `<li><button type="button" data-action="voucher" data-id="${v.id}" class="on-dark flex w-full items-center justify-between gap-3 rounded-xl bg-navy p-3 text-left text-mist ${v.status !== 'activo' || exp ? 'opacity-70' : ''}">
         <span class="min-w-0"><span class="block truncate text-sm font-bold text-sun">${esc(v.name)}</span><span class="block text-xs text-mist/80 tnum">Código ${esc(v.code)} · vence ${esc(fmtDateShort(v.expiresAt))}</span></span>
-        <span class="flex shrink-0 items-center gap-2"><span class="badge ${st[1]}">${st[0]}</span>${icon('qr', 'size-5 text-sun')}</span></button></li>`;
+        <span class="flex shrink-0 items-center gap-2"><span class="badge ${st[1]}">${st[0]}</span>${icon('qr', 'size-5 text-sun')}</span></button>${v.status === 'activo' && !exp ? `<div class="mt-1.5 grid">${qrFullBtn(v.code)}</div>` : ''}</li>`;
     }).join('');
   }
 
   boot({ render });
 
   function showVoucher(v: Voucher) {
-    qrSheet(v.name, v.code, `Vence el ${fmtDateShort(v.expiresAt)}. Recepción lee este QR y te entrega el premio.`, `EC|V|${v.code}`);
+    qrSheet(v.name, v.code, `Vence el ${fmtDateShort(v.expiresAt)}. Recepción lee este QR y te entrega el premio.`);
   }
 
   onAction(document, (a, el) => {

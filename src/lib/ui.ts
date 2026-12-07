@@ -1,4 +1,5 @@
 import qrcode from 'qrcode-generator';
+import jsQR from 'jsqr';
 import { getState, subscribe, levelInfo, isClubSession } from './store';
 import { fmtPts, clp, ptsToClp } from './rules';
 import { icon } from './icons';
@@ -37,30 +38,131 @@ export function openSheet(title: string, html: string, onMount?: (root: HTMLElem
 }
 export const closeSheet = () => { const d = $<HTMLDialogElement>('#sheet'); if (d?.open) d.close(); };
 
-// ---------- Visor QR simulado y celebración de hitos ----------
-export const viewfinderHtml = (hint: string) => `
-  <div class="on-dark relative mx-auto grid aspect-square w-52 place-items-center overflow-hidden rounded-2xl bg-navy" aria-hidden="true">
-    <span class="absolute left-3 top-3 size-8 rounded-tl-xl border-l-4 border-t-4 border-sun"></span>
-    <span class="absolute right-3 top-3 size-8 rounded-tr-xl border-r-4 border-t-4 border-sun"></span>
-    <span class="absolute bottom-3 left-3 size-8 rounded-bl-xl border-b-4 border-l-4 border-sun"></span>
-    <span class="absolute bottom-3 right-3 size-8 rounded-br-xl border-b-4 border-r-4 border-sun"></span>
-    ${icon('qr', 'size-20 text-mist/25')}
-    <span id="laser" class="laser absolute inset-x-6 h-1 rounded-full bg-pitch"></span>
-  </div>
-  <p id="scan-status" class="mt-3 text-center text-sm font-semibold" role="status" aria-live="polite">${esc(hint)}</p>`;
+// ---------- Escáner QR con cámara real ----------
+type Milestone = { kind: string; title: string; text: string; pts: number };
+let heldMilestones: Milestone[] | null = null;
 
-/** Corre la animación del visor 1,2 s, cierra el modal y ejecuta la acción de lectura. */
-export function runScan(root: HTMLElement, close: () => void, action: () => { ok: boolean; msg: string }, btn?: HTMLButtonElement) {
-  if (btn) btn.disabled = true;
-  const st = root.querySelector('#scan-status');
-  if (st) st.textContent = 'Leyendo código…';
-  setTimeout(() => {
-    const done = root.querySelector('#scan-status');
-    if (done) done.textContent = 'Código leído';
-    close();
-    const r = action();
+export interface ScanResult { ok: boolean; msg: string }
+export interface ScannerOpts {
+  title: string;
+  hint: string;
+  /** Procesa el texto leído (o ingresado a mano) y devuelve el resultado a mostrar. */
+  onCode: (code: string) => ScanResult;
+  /** Código que usa el botón "Simular lectura demo"; null si no hay nada que simular. */
+  demoCode: () => string | null;
+}
+
+/** Abre la cámara trasera en un modal, decodifica QR con jsQR y apaga la cámara al leer o al cerrar. */
+export function openScanner(o: ScannerOpts) {
+  const d = $<HTMLDialogElement>('#sheet');
+  if (!d) return;
+  let stream: MediaStream | null = null;
+  let raf = 0;
+  let handled = false;
+  const stop = () => {
+    cancelAnimationFrame(raf);
+    stream?.getTracks().forEach((t) => t.stop());
+    stream = null;
+    const v = $<HTMLVideoElement>('#scan-video');
+    if (v) v.srcObject = null;
+  };
+  d.addEventListener('close', stop, { once: true });
+  window.addEventListener('pagehide', stop, { once: true });
+
+  const view = () => `
+    <div id="scan-frame" class="relative mx-auto aspect-square w-60 overflow-hidden rounded-2xl border-4 border-navy bg-navy">
+      <video id="scan-video" class="absolute inset-0 size-full object-cover" playsinline muted></video>
+      <span class="absolute left-2 top-2 size-8 rounded-tl-xl border-l-4 border-t-4 border-navy"></span>
+      <span class="absolute right-2 top-2 size-8 rounded-tr-xl border-r-4 border-t-4 border-navy"></span>
+      <span class="absolute bottom-2 left-2 size-8 rounded-bl-xl border-b-4 border-l-4 border-navy"></span>
+      <span class="absolute bottom-2 right-2 size-8 rounded-br-xl border-b-4 border-r-4 border-navy"></span>
+      <span id="laser" class="laser absolute inset-x-6 h-1 rounded-full bg-pitch"></span>
+    </div>
+    <canvas id="scan-canvas" class="hidden"></canvas>
+    <p id="scan-status" class="mt-3 text-center text-sm font-semibold" role="status" aria-live="polite">${esc(o.hint)}</p>
+    <details class="mt-3 text-center">
+      <summary class="mx-auto inline-block min-h-11 cursor-pointer py-2.5 text-xs font-bold underline underline-offset-2">¿Sin cámara? Otras opciones</summary>
+      <form id="scan-manual" class="mt-2 flex gap-2" novalidate>
+        <label for="scan-code" class="sr-only">Código</label>
+        <input id="scan-code" class="field uppercase" placeholder="LD-1234, EC-12345 o EC-RECICLA-3" autocomplete="off" />
+        <button type="submit" class="btn-navy shrink-0">Validar</button>
+      </form>
+      <button type="button" id="scan-demo" class="mt-2 min-h-11 text-xs font-bold underline underline-offset-2">Simular lectura demo</button>
+    </details>`;
+
+  const finish = (raw: string) => {
+    if (handled) return;
+    handled = true;
+    stop();
+    heldMilestones = [];
+    const r = o.onCode(raw);
+    const queued = heldMilestones;
+    heldMilestones = null;
+    const body = $('#sheet-body')!;
+    body.innerHTML = `
+      <div class="space-y-4 text-center" role="alert">
+        <div class="on-dark rounded-2xl px-4 py-5 ${r.ok ? 'bg-pitch' : 'bg-red-700'} text-mist">
+          <span class="mx-auto grid size-12 place-items-center rounded-full bg-mist/20">${icon(r.ok ? 'checkCircle' : 'x', 'size-7')}</span>
+          <p class="mt-2 text-base font-extrabold leading-snug">${esc(r.msg)}</p>
+        </div>
+        <div class="grid grid-cols-2 gap-2.5"><button type="button" id="scan-again" class="btn-ghost">Escanear otro</button><button type="button" id="scan-done" class="btn-navy">Listo</button></div>
+      </div>`;
     toast(r.msg, r.ok ? 'ok' : 'error');
-  }, 1200);
+    $('#scan-again')!.addEventListener('click', () => { handled = false; start(); });
+    $('#scan-done')!.addEventListener('click', () => { d.close(); queued.forEach(celebrate); });
+  };
+
+  const wire = () => {
+    $<HTMLFormElement>('#scan-manual')!.addEventListener('submit', (e) => { e.preventDefault(); finish($<HTMLInputElement>('#scan-code')!.value); });
+    $('#scan-demo')!.addEventListener('click', () => {
+      const c = o.demoCode();
+      if (!c) { toast('No hay nada pendiente para simular.', 'error'); return; }
+      finish(c);
+    });
+  };
+
+  const setStatus = (t: string) => { const el = $('#scan-status'); if (el) el.textContent = t; };
+
+  const start = async () => {
+    openSheet(o.title, view());
+    wire();
+    const video = $<HTMLVideoElement>('#scan-video')!;
+    if (!navigator.mediaDevices?.getUserMedia) {
+      setStatus('Este navegador no permite usar la cámara (requiere HTTPS). Ingresa el código manualmente.');
+      $('#laser')?.classList.add('hidden');
+      $<HTMLDetailsElement>('details')!.open = true;
+      return;
+    }
+    try {
+      stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment' }, audio: false });
+    } catch {
+      setStatus('No pudimos abrir la cámara (permiso rechazado o sin cámara). Ingresa el código manualmente.');
+      $('#laser')?.classList.add('hidden');
+      const det = $<HTMLDetailsElement>('details'); if (det) det.open = true;
+      return;
+    }
+    if (!d.open || handled || !video.isConnected) { stop(); return; }
+    video.srcObject = stream;
+    await video.play().catch(() => {});
+    const canvas = $<HTMLCanvasElement>('#scan-canvas')!;
+    const ctx = canvas.getContext('2d', { willReadFrequently: true })!;
+    let last = 0;
+    const tick = (t: number) => {
+      if (!stream || !video.isConnected) { stop(); return; }
+      if (t - last > 120 && video.readyState >= 2 && video.videoWidth) {
+        last = t;
+        const k = Math.min(1, 480 / video.videoWidth);
+        canvas.width = Math.round(video.videoWidth * k); canvas.height = Math.round(video.videoHeight * k);
+        ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+        const img = ctx.getImageData(0, 0, canvas.width, canvas.height);
+        const hit = jsQR(img.data, img.width, img.height, { inversionAttempts: 'attemptBoth' });
+        if (hit?.data) { finish(hit.data); return; }
+      }
+      raf = requestAnimationFrame(tick);
+    };
+    raf = requestAnimationFrame(tick);
+  };
+  start();
 }
 
 export function celebrate(m: { kind: string; title: string; text: string; pts: number }) {
@@ -74,7 +176,10 @@ export function celebrate(m: { kind: string; title: string; text: string; pts: n
     </div>`, (root, close) => root.querySelector('#cel-ok')!.addEventListener('click', close));
 }
 if (typeof window !== 'undefined') {
-  window.addEventListener('ec:milestone', (e) => celebrate((e as CustomEvent).detail));
+  window.addEventListener('ec:milestone', (e) => {
+    const m = (e as CustomEvent).detail as Milestone;
+    if (heldMilestones) heldMilestones.push(m); else celebrate(m);
+  });
 }
 
 // ---------- QR ----------
@@ -89,11 +194,33 @@ export function qrSvg(text: string, cls = 'w-full h-auto'): string {
   return `<svg class="${cls}" viewBox="0 0 ${size} ${size}" role="img" aria-label="Código QR ${esc(text)}" shape-rendering="crispEdges"><rect width="${size}" height="${size}" fill="#F5FBF9"/><path d="${d}" fill="#1a2b56"/></svg>`;
 }
 
-export function qrSheet(title: string, code: string, subtitle: string, payload: string) {
+/** Muestra el QR a pantalla completa (fondo claro, tamaño máximo) para escanearlo desde otro dispositivo. */
+export function qrFullscreen(code: string) {
+  document.getElementById('qr-full')?.remove();
+  const o = document.createElement('div');
+  o.id = 'qr-full';
+  o.className = 'fixed inset-0 z-[100] flex flex-col items-center justify-center gap-4 bg-mist p-6';
+  o.setAttribute('role', 'dialog'); o.setAttribute('aria-label', `Código QR ${code}`);
+  o.innerHTML = `<div class="w-full max-w-[min(90vw,70vh)]">${qrSvg(code)}</div>
+    <p class="text-3xl font-extrabold tracking-wider tnum">${esc(code)}</p>
+    <button type="button" class="btn-navy min-h-11 px-6">Cerrar</button>`;
+  const close = () => { o.remove(); if (document.fullscreenElement) document.exitFullscreen().catch(() => {}); document.removeEventListener('keydown', onKey); };
+  const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') close(); };
+  o.querySelector('button')!.addEventListener('click', close);
+  document.addEventListener('keydown', onKey);
+  document.body.appendChild(o);
+  o.requestFullscreen?.().catch(() => {});
+}
+export const qrFullBtn = (code: string, cls = 'btn-ghost min-h-11 text-xs') =>
+  `<button type="button" class="${cls}" data-action="qr-full" data-code="${esc(code)}">${icon('qr', 'size-4')} Ver QR en pantalla completa</button>`;
+
+/** El QR codifica exactamente `code` (LD-XXXX, EC-XXXXX o EC-RECICLA-3). */
+export function qrSheet(title: string, code: string, subtitle: string) {
   openSheet(title, `
-    <div class="mx-auto w-56 rounded-2xl border border-line bg-white p-3">${qrSvg(payload)}</div>
+    <div class="mx-auto w-56 rounded-2xl border border-line bg-white p-3">${qrSvg(code)}</div>
     <p class="mt-3 text-center text-2xl font-extrabold tracking-wider tnum">${esc(code)}</p>
     <p class="mx-auto mt-1 max-w-xs text-center text-sm muted">${esc(subtitle)}</p>
+    <div class="mt-3 grid">${qrFullBtn(code, 'btn-navy min-h-11')}</div>
     <p class="mx-auto mt-3 max-w-xs rounded-xl bg-sun/40 px-3 py-2 text-center text-xs font-semibold">Si falla la lectura, recepción puede registrar este código a mano. Tus puntos se acreditan igual.</p>
   `);
 }
@@ -156,3 +283,10 @@ export const entryRow = (h: { title: string; desc: string; pts: number; kind: st
   return `<li class="flex items-center justify-between gap-3 rounded-xl border border-line bg-white p-3"><div class="min-w-0"><p class="text-sm font-bold">${esc(h.title)}</p><p class="text-xs muted">${esc(h.desc)}</p></div><span class="shrink-0 text-sm font-extrabold tnum ${color}">${label}</span></li>`;
 };
 
+
+if (typeof document !== 'undefined') {
+  document.addEventListener('click', (e) => {
+    const el = (e.target as HTMLElement).closest<HTMLElement>('[data-action="qr-full"]');
+    if (el?.dataset.code) qrFullscreen(el.dataset.code);
+  });
+}

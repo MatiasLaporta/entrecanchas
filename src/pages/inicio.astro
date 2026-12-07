@@ -35,7 +35,10 @@ import { icon } from '../lib/icons';
         <h2 id="eco-h" class="text-sm font-extrabold">Punto limpio de pelotas</h2>
         <p class="mt-0.5 text-sm muted">Deposita 3 pelotas usadas y suma <strong id="eco-pts">+50 pts</strong>.</p>
       </div>
-      <button id="btn-recycle" type="button" class="btn-pitch shrink-0"><span set:html={icon('qr', 'size-4')} /> Escanear</button>
+      <div class="flex shrink-0 flex-col items-stretch gap-1">
+        <button id="btn-recycle" type="button" class="btn-pitch"><span set:html={icon('qr', 'size-4')} /> Escanear</button>
+        <button id="btn-totem" type="button" class="min-h-11 text-xs font-bold underline underline-offset-2">Ver QR del tótem</button>
+      </div>
     </section>
 
     <!-- Accesos -->
@@ -66,8 +69,8 @@ import { icon } from '../lib/icons';
 </AppLayout>
 
 <script>
-  import { getState, levelInfo, monthlyMatches, activeBookings, bookingStart, recycleBalls, ballsToday } from '../lib/store';
-  import { $, boot, entryRow, esc, openSheet, qrSheet, toast, onAction, runScan, viewfinderHtml } from '../lib/ui';
+  import { getState, levelInfo, monthlyMatches, activeBookings, bookingStart, scanCode, ballsToday, RECYCLE_CODE } from '../lib/store';
+  import { $, boot, entryRow, esc, openSheet, qrSheet, qrFullBtn, toast, onAction, openScanner } from '../lib/ui';
   import { icon } from '../lib/icons';
   import { REWARDS, RECURRENCE_TARGET, fmtDateLong, courtName, fmtPts, MAX_BALLS_PER_DAY, BALLS_PER_BONUS } from '../lib/rules';
 
@@ -105,7 +108,7 @@ import { icon } from '../lib/icons';
       box.innerHTML = `<div class="card border-sun bg-sun/25"><h2 id="next-h" class="text-sm font-extrabold">Tu próximo partido</h2>
         <p class="mt-1 text-base font-extrabold">${esc(courtName(next.court))}, ${esc(fmtDateLong(next.date))}</p>
         <p class="text-sm muted tnum">${next.start}–${next.end} h · ${fmtPts(next.pts)} pts al validar</p>
-        <button type="button" data-action="show-qr" data-id="${next.id}" class="btn-navy mt-3 w-full">${icon('qr', 'size-4')} Mostrar mi QR en recepción</button></div>`;
+        <button type="button" data-action="show-qr" data-id="${next.id}" class="btn-navy mt-3 w-full">${icon('qr', 'size-4')} Mostrar mi QR en recepción</button><div class="mt-2 grid">${qrFullBtn(next.code, 'btn-ghost min-h-11 text-xs')}</div></div>`;
     } else box.classList.add('hidden');
 
     const rec = s.history.slice(0, 4);
@@ -118,30 +121,21 @@ import { icon } from '../lib/icons';
   onAction(document, (a, el) => {
     if (a === 'show-qr') {
       const b = getState().bookings.find((x) => x.id === el.dataset.id);
-      if (b) qrSheet('Tu reserva', b.code, `${courtName(b.court)}, ${fmtDateLong(b.date)}, ${b.start} h. Muéstralo en recepción para sumar tus puntos.`, `EC|B|${b.code}`);
+      if (b) qrSheet('Tu reserva', b.code, `${courtName(b.court)}, ${fmtDateLong(b.date)}, ${b.start} h. Muéstralo en recepción para sumar tus puntos.`);
     }
   });
+
+  $('#btn-totem')!.addEventListener('click', () => qrSheet('Tótem de Punto Limpio', RECYCLE_CODE, 'QR del tótem de Los Domos (demo). Escanéalo con el botón "Escanear" desde otro dispositivo.'));
 
   $('#btn-recycle')!.addEventListener('click', () => {
     const s = getState();
     const left = MAX_BALLS_PER_DAY - ballsToday(s);
     if (left < BALLS_PER_BONUS) { toast(`Hoy ya reciclaste el máximo (${MAX_BALLS_PER_DAY} pelotas). Vuelve mañana.`, 'error'); return; }
-    const opts = [3, 6, 9].filter((n) => n <= left);
-    openSheet('Punto limpio de pelotas', `
-      <div class="space-y-4">
-        ${viewfinderHtml('Apunta al QR del tótem de Los Domos')}
-        <fieldset><legend class="label">¿Cuántas pelotas depositaste?</legend>
-          <div class="flex gap-2" id="balls-opts">${opts.map((n, i) => `<button type="button" class="chip flex-1 justify-center" data-n="${n}" aria-pressed="${i === 0}">${n} pelotas</button>`).join('')}</div>
-        </fieldset>
-        <button id="scan-ok" type="button" class="btn-pitch w-full">Escanear QR del tótem</button>
-        <p class="text-center text-xs muted">Máximo ${MAX_BALLS_PER_DAY} pelotas por día. Hoy te quedan ${left}.</p>
-      </div>`, (root, close) => {
-      let n = opts[0];
-      root.querySelectorAll<HTMLElement>('[data-n]').forEach((b) => b.addEventListener('click', () => {
-        n = Number(b.dataset.n); root.querySelectorAll('[data-n]').forEach((x) => x.setAttribute('aria-pressed', String(x === b)));
-      }));
-      const go = root.querySelector<HTMLButtonElement>('#scan-ok')!;
-      go.addEventListener('click', () => runScan(root, close, () => recycleBalls(n), go));
+    openScanner({
+      title: 'Punto limpio de pelotas',
+      hint: 'Apunta al QR del tótem de Los Domos',
+      onCode: scanCode,
+      demoCode: () => RECYCLE_CODE,
     });
   });
 </script>

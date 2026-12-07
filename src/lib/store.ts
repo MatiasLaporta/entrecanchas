@@ -374,6 +374,40 @@ export function recycleBalls(balls: number): Result<number> {
   return ok(`QR validado: +${pts} puntos por ${balls} pelotas.`, pts);
 }
 
+// ---------- Lectura de QR (cámara) ----------
+export const RECYCLE_CODE = 'EC-RECICLA-3';
+export type ScanKind = 'reserva' | 'cupon' | 'reciclaje';
+export interface ScanOutcome { ok: boolean; msg: string; kind?: ScanKind }
+export const SCAN_UNKNOWN = 'Código QR no reconocido por Entre Canchas.';
+export const SCAN_USED = 'Código ya validado anteriormente. No se puede reutilizar.';
+
+/** Valida estrictamente el texto leído de un QR: solo LD-XXXX, EC-XXXXX o EC-RECICLA-3. */
+export function scanCode(raw: string): ScanOutcome {
+  const code = String(raw ?? '').trim().toUpperCase();
+  const bad = (msg: string): ScanOutcome => ({ ok: false, msg });
+  if (code === RECYCLE_CODE) {
+    const r = recycleBalls(3);
+    return r.ok ? { ok: true, kind: 'reciclaje', msg: `Punto Limpio validado (+${r.data} pts por reciclaje)` } : bad(r.msg);
+  }
+  if (/^LD-\d{4}$/.test(code)) {
+    const b = getState().bookings.find((x) => x.code === code);
+    if (!b || b.status === 'cancelada') return bad(SCAN_UNKNOWN);
+    if (b.status === 'validada') return bad(SCAN_USED);
+    const r = validateBooking(code);
+    if (!r.ok) return bad(r.msg);
+    return { ok: true, kind: 'reserva', msg: `Reserva #${code} validada (+${r.data!.pts + r.data!.bonus} pts acreditados)` };
+  }
+  if (/^EC-\d{5}$/.test(code)) {
+    const v = getState().vouchers.find((x) => x.code === code);
+    if (!v) return bad(SCAN_UNKNOWN);
+    if (v.status !== 'activo') return bad(SCAN_USED);
+    const r = validateVoucher(code);
+    if (!r.ok) return bad(r.msg);
+    return { ok: true, kind: 'cupon', msg: `Cupón #${code} validado — Entregar premio` };
+  }
+  return bad(SCAN_UNKNOWN);
+}
+
 // ---------- Panel del club ----------
 export function setRules(patch: Partial<Rules>): Result {
   const s = getState();

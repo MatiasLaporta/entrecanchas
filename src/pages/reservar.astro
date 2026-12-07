@@ -144,7 +144,7 @@ import AppLayout from '../layouts/AppLayout.astro';
         if (!res.ok) { toast(res.msg, 'error'); close(); return; }
         const b = res.data!;
         close();
-        qrSheet('¡Reserva confirmada!', b.code, `Muestra este QR en recepción al llegar y sumarás +${fmtPts(b.pts)} puntos.`, `EC|B|${b.code}`);
+        qrSheet('¡Reserva confirmada!', b.code, `Muestra este QR en recepción al llegar y sumarás +${fmtPts(b.pts)} puntos.`);
       });
     });
   }
