@@ -42,14 +42,13 @@ export const COMMISSION = 0.08;
 
 // Línea base y metas del piloto (documento Entregable II)
 export const BASE = {
-  valleOccupancy: 28,
+  valleOccupancy: 13.9, // línea base única: ocupación del bloque valle 09:00–16:00 sin la app
   puntaOccupancy: 85,
   valleOccupancyNow: 33.5,
   digitalShare: 72,
   balls: 165,
   ballsGoal: 150,
   breakEvenBookings: 80,
-  valleNoApp: 13.9, // ocupación del bloque valle 09:00–16:00 sin la app
   monthlyCost: 185000,
   subscription: 45000,
   avgTariff: 22000,

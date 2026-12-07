@@ -681,7 +681,7 @@ export function kpis(): Kpis {
   const redeemed = s.vouchers.length;
   const redemption = ((16 + (redeemed > 0 ? 1 : 0)) / (50 + 1)) * 100;
   return {
-    valleOcc, valleVsBase: ((valleOcc - BASE.valleOccupancy) / BASE.valleOccupancy) * 100, digital,
+    valleOcc, valleVsBase: valleOcc - BASE.valleOccupancy, digital, /* pp sobre la línea base */
     recurrence: 41 + (monthlyMatches(s) >= 2 ? 1 : 0), redemption,
     balls: s.club.ballsBase + myBalls, netIncome, bookingsMonth, platformIncome,
     margin: ((platformIncome - BASE.monthlyCost) / platformIncome) * 100, users: 112 + (s.profile ? 1 : 0),
