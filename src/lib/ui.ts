@@ -344,14 +344,19 @@ function initBell() {
   document.addEventListener('keydown', (e) => { if (e.key === 'Escape') close(); });
 }
 
-// ---------- Tour demo guiado (5 pasos) ----------
-interface TourStep { title: string; path: string; line: string; tab?: 'resumen' | 'recepcion'; club?: boolean; platform?: boolean; anchor?: string }
+// ---------- Tour completo guiado (10 pasos) ----------
+interface TourStep { title: string; path: string; line: string; tab?: 'resumen' | 'recepcion' | 'operacion'; club?: boolean; platform?: boolean; anchor?: string }
 export const TOUR: TourStep[] = [
-  { title: 'Onboarding y Bono', path: '/inicio/', line: 'Registro con consentimiento y bono de bienvenida: el club capta datos propios de cada jugador desde el primer día, sin costo de adquisición.' },
-  { title: 'Mapa Valle +250 pts', path: '/reservar/', line: 'El plano empuja la demanda al horario valle (+250 pts frente a +100): meta de +15 % de ocupación entre 09:00 y 16:00.' },
-  { title: 'Partidos Abiertos', path: '/inicio/', anchor: 'om-h', line: 'Completar la cancha de 4 llena bloques a medias y trae jugadores nuevos al club, con más ingreso por bloque.' },
-  { title: 'Validación QR Club', path: '/club/', tab: 'recepcion', club: true, line: 'Los puntos solo se acreditan al validar el QR en recepción: se eliminan los no-show y el club controla cada canje.' },
-  { title: 'Simulador B2B y Punto de Equilibrio', path: '/entrecanchas/', platform: true, line: 'Panel Entre Canchas: con 80 reservas/mes la plataforma cubre sus costos; sobre eso cada reserva aporta ~$1.760 de comisión (8 % de $22.000).' },
+  { title: 'Onboarding sin fricción', path: '/', line: 'Registro rápido con bono de bienvenida de +50 pts ($500 CLP) y control de privacidad.' },
+  { title: 'Billetera y Gamificación', path: '/inicio/', line: 'Saldo en vivo, puntos en tránsito, racha semanal y meta de recurrencia (+150 pts al 3er partido).' },
+  { title: 'Mapa y Horario Valle', path: '/reservar/', line: 'Plano interactivo de 6 canchas con +250 pts en bloque valle (09:00–16:00) para descongestionar horario punta.' },
+  { title: 'Matchmaking y Referidos', path: '/inicio/', anchor: 'om-h', line: "Tablón 'Falta 1 para jugar' (+50 pts), división de pago Split Pay y viralización por WhatsApp." },
+  { title: 'Catálogo de Canjes', path: '/canjes/', line: 'Premios desde 50 pts (1 pt = $10 CLP) con generación de cupón QR vinculado al stock real del recinto.' },
+  { title: 'Punto Limpio Ecológico', path: '/totem/', line: 'Vista tótem en cancha que acredita +50 pts por reciclar 3 pelotas usadas mediante escaneo QR.' },
+  { title: 'Trazabilidad y Comprobantes', path: '/historial/', line: 'Historial de movimientos, descarga de datos CSV, agenda .ics y comprobante PDF imprimible.' },
+  { title: 'Validación QR Anti-No-Show', path: '/club/', tab: 'recepcion', club: true, line: 'Escáner con cámara web real y QR portable entre dispositivos; acredita puntos solo al asistir.' },
+  { title: 'Operación del Recinto', path: '/club/', tab: 'operacion', club: true, line: 'Plano semanal interactivo para bloquear reservas telefónicas y gestionar inventario físico del club.' },
+  { title: 'Viabilidad Financiera Startup', path: '/entrecanchas/', platform: true, line: 'Punto de equilibrio documentado en 80 reservas/mes ($185.800) y recuperación de inversión.' },
 ];
 const TOUR_KEY = 'ec:tour';
 export const tourStep = (): number => { const n = Number(sessionStorage.getItem(TOUR_KEY)); return n >= 1 && n <= TOUR.length ? n : 0; };
