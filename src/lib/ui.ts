@@ -1,6 +1,6 @@
 import qrcode from 'qrcode-generator';
 import jsQR from 'jsqr';
-import { getState, subscribe, levelInfo, isClubSession, qrPayload, referralCode, notifications, unreadNotifs, markNotifsSeen, addMemberRole, type Booking } from './store';
+import { getState, subscribe, levelInfo, isClubSession, qrPayload, referralCode, notifications, unreadNotifs, markNotifsSeen, addMemberRole, setAdminRole, type Booking } from './store';
 import { fmtPts, clp, ptsToClp, courtName, fmtDateLong } from './rules';
 import { icon } from './icons';
 
@@ -345,13 +345,13 @@ function initBell() {
 }
 
 // ---------- Tour demo guiado (5 pasos) ----------
-interface TourStep { title: string; path: string; line: string; tab?: 'resumen' | 'recepcion'; club?: boolean; anchor?: string }
+interface TourStep { title: string; path: string; line: string; tab?: 'resumen' | 'recepcion'; club?: boolean; platform?: boolean; anchor?: string }
 export const TOUR: TourStep[] = [
   { title: 'Onboarding y Bono', path: '/inicio/', line: 'Registro con consentimiento y bono de bienvenida: el club capta datos propios de cada jugador desde el primer día, sin costo de adquisición.' },
   { title: 'Mapa Valle +250 pts', path: '/reservar/', line: 'El plano empuja la demanda al horario valle (+250 pts frente a +100): meta de +15 % de ocupación entre 09:00 y 16:00.' },
   { title: 'Partidos Abiertos', path: '/inicio/', anchor: 'om-h', line: 'Completar la cancha de 4 llena bloques a medias y trae jugadores nuevos al club, con más ingreso por bloque.' },
   { title: 'Validación QR Club', path: '/club/', tab: 'recepcion', club: true, line: 'Los puntos solo se acreditan al validar el QR en recepción: se eliminan los no-show y el club controla cada canje.' },
-  { title: 'Ocupación y Liquidación del Club', path: '/club/', tab: 'resumen', club: true, line: 'El club ve su ocupación valle subir de 13,9 % a 33,5 % y su liquidación del mes: ingreso neto tras la comisión de 8 %.' },
+  { title: 'Simulador B2B y Punto de Equilibrio', path: '/entrecanchas/', platform: true, line: 'Panel Entre Canchas: con 80 reservas/mes la plataforma cubre sus costos; sobre eso cada reserva aporta ~$1.760 de comisión (8 % de $22.000).' },
 ];
 const TOUR_KEY = 'ec:tour';
 export const tourStep = (): number => { const n = Number(sessionStorage.getItem(TOUR_KEY)); return n >= 1 && n <= TOUR.length ? n : 0; };
@@ -361,6 +361,7 @@ function goTour(n: number) {
   const t = TOUR[n - 1];
   sessionStorage.setItem(TOUR_KEY, String(n));
   if (t.club) addMemberRole('club');
+  if (t.platform) setAdminRole(true);
   if (location.pathname === t.path) {
     window.dispatchEvent(new CustomEvent('ec:tour', { detail: t }));
     renderTour();

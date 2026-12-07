@@ -701,7 +701,7 @@ export function resetAll() {
   state = freshState();
   try { localStorage.removeItem(KEY); } catch { /* noop */ }
   memory = null;
-  deleteCookie('ec_session'); deleteCookie('ec_consent'); deleteCookie('ec_role');
+  deleteCookie('ec_session'); deleteCookie('ec_consent'); deleteCookie('ec_role'); deleteCookie('ec_platform');
   listeners.forEach((fn) => fn());
 }
 
@@ -741,3 +741,27 @@ export function addMemberRole(role: 'club' | null) {
   if (role) setCookie('ec_role', role); else deleteCookie('ec_role');
 }
 export const isClubSession = () => getCookie('ec_role') === 'club';
+export function setAdminRole(on: boolean) { if (on) setCookie('ec_platform', '1'); else deleteCookie('ec_platform'); }
+export const isAdminSession = () => getCookie('ec_platform') === '1';
+
+/** Reporte financiero de la startup (no del club). */
+export function adminCsv(): string {
+  const k = kpis();
+  const q = (v: string | number) => `"${String(v).replace(/"/g, '""')}"`;
+  const result = k.platformIncome - BASE.monthlyCost;
+  const rows: (string | number)[][] = [
+    ['Reporte financiero — Entre Canchas'], ['Generado', new Date().toLocaleString('es-CL')], [],
+    ['Concepto', 'Valor'],
+    ['Inversión inicial (CLP)', BASE.investment],
+    ['Reservas del mes', k.bookingsMonth],
+    [`Comisión ${Math.round(COMMISSION * 100)} % + suscripción SaaS: ingreso mensual plataforma (CLP)`, Math.round(k.platformIncome)],
+    ['Suscripción SaaS fija (CLP)', BASE.subscription],
+    ['Costo mensual de operación (CLP)', BASE.monthlyCost],
+    ['Resultado mensual (CLP)', Math.round(result)],
+    ['Margen de plataforma (%)', k.margin.toFixed(1).replace('.', ',')],
+    ['Punto de equilibrio (reservas/mes)', BASE.breakEvenBookings],
+    ['Recuperación de inversión (meses)', result > 0 ? (BASE.investment / result).toFixed(1).replace('.', ',') : 'Sin retorno aún'],
+  ];
+  return '\ufeff' + rows.map((r) => r.map(q).join(',')).join('\n');
+}
+
