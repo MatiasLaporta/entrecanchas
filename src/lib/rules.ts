@@ -49,6 +49,7 @@ export const BASE = {
   balls: 165,
   ballsGoal: 150,
   breakEvenBookings: 80,
+  investment: 1050000,
   monthlyCost: 185000,
   subscription: 45000,
   avgTariff: 22000,

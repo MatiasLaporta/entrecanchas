@@ -242,10 +242,7 @@ export function book(inp: BookInput): Result<Booking> {
   if (!slot) return fail('Ese horario no existe.');
   if (isSlotPast(inp.date, inp.start)) return fail('Ese horario ya pasó. Elige otro.');
   if (!isCourtFree(inp.date, inp.start, inp.court, slot.tier, s)) return fail('Esa cancha acaba de ocuparse. Elige otra.');
-  // Evita doble agendamiento del mismo jugador en el mismo bloque.
-  if (activeBookings(s).some((b) => b.date === inp.date && b.start === inp.start)) {
-    return fail('Ya tienes una reserva en ese horario.');
-  }
+  // Se permiten varias reservas (otros bloques u otras canchas): cada una suma sus puntos al validarse. isCourtFree ya impide repetir cancha y bloque.
   let price = TARIFF[slot.tier];
   let discount = 0;
   let voucher: Voucher | undefined;
@@ -704,7 +701,7 @@ export function resetAll() {
   state = freshState();
   try { localStorage.removeItem(KEY); } catch { /* noop */ }
   memory = null;
-  deleteCookie('ec_session'); deleteCookie('ec_consent'); deleteCookie('ec_role');
+  deleteCookie('ec_session'); deleteCookie('ec_consent'); deleteCookie('ec_role'); deleteCookie('ec_admin');
   listeners.forEach((fn) => fn());
 }
 
@@ -744,3 +741,26 @@ export function addMemberRole(role: 'club' | null) {
   if (role) setCookie('ec_role', role); else deleteCookie('ec_role');
 }
 export const isClubSession = () => getCookie('ec_role') === 'club';
+export function setAdminRole(on: boolean) { if (on) setCookie('ec_admin', '1'); else deleteCookie('ec_admin'); }
+export const isAdminSession = () => getCookie('ec_admin') === '1';
+
+/** Reporte financiero de la startup (no del club). */
+export function adminCsv(): string {
+  const k = kpis();
+  const q = (v: string | number) => `"${String(v).replace(/"/g, '""')}"`;
+  const result = k.platformIncome - BASE.monthlyCost;
+  const rows: (string | number)[][] = [
+    ['Reporte financiero — Entre Canchas'], ['Generado', new Date().toLocaleString('es-CL')], [],
+    ['Concepto', 'Valor'],
+    ['Inversión inicial (CLP)', BASE.investment],
+    ['Reservas del mes', k.bookingsMonth],
+    [`Comisión ${Math.round(COMMISSION * 100)} % + suscripción SaaS: ingreso mensual plataforma (CLP)`, Math.round(k.platformIncome)],
+    ['Suscripción SaaS fija (CLP)', BASE.subscription],
+    ['Costo mensual de operación (CLP)', BASE.monthlyCost],
+    ['Resultado mensual (CLP)', Math.round(result)],
+    ['Margen de plataforma (%)', k.margin.toFixed(1).replace('.', ',')],
+    ['Punto de equilibrio (reservas/mes)', BASE.breakEvenBookings],
+    ['Recuperación de inversión (meses)', result > 0 ? (BASE.investment / result).toFixed(1).replace('.', ',') : 'Sin retorno aún'],
+  ];
+  return '\ufeff' + rows.map((r) => r.map(q).join(',')).join('\n');
+}

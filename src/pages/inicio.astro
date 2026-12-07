@@ -10,6 +10,7 @@ import { icon } from '../lib/icons';
         <div>
           <h1 id="wallet-h" class="text-sm font-semibold text-mist/80">Hola, <span data-bind="name"></span>. Tu saldo:</h1>
           <p id="wallet-pts" data-bind="points" class="mt-1 text-4xl font-extrabold leading-none text-sun tnum">0 pts</p>
+          <p id="pending-pts" class="mt-1.5 hidden rounded-lg bg-mist/15 px-2.5 py-1 text-xs font-bold text-mist tnum" role="status"></p>
           <p class="mt-1.5 text-sm text-mist/85">Puedes canjear <strong data-bind="clp" class="tnum"></strong></p>
         </div>
         <div class="flex flex-col items-end gap-1.5">
@@ -123,6 +124,11 @@ import { icon } from '../lib/icons';
     $('#league-body')!.innerHTML = `<p class="rounded-xl bg-sun px-3 py-2 text-xs font-extrabold text-navy">Premio del mes para el Top 1: ${esc(LEAGUE_PRIZE)}</p>
       <ol class="space-y-1.5">${lb.map((r) => `<li class="flex items-center gap-3 rounded-xl border p-2.5 ${r.me ? 'border-navy bg-white font-extrabold' : 'border-line bg-white'}"><span class="grid size-7 shrink-0 place-items-center rounded-full text-xs font-extrabold tnum ${medal[r.pos - 1]}">${r.pos}</span><span class="min-w-0 flex-1 truncate text-sm">${esc(r.name)}${r.me ? ' (tú)' : ''}</span><span class="text-sm font-bold tnum">${fmtPts(r.pts)} pts</span></li>`).join('')}</ol>
       <p class="text-xs muted">${!me ? 'Crea tu cuenta para competir.' : me.pos === 1 ? '¡Vas primero! Sigue sumando para ganar el premio.' : me.pos > 5 ? '' : `Te faltan ${fmtPts(lb[me.pos - 2].pts - me.pts + 1)} pts para subir al puesto ${me.pos - 1}.`}</p>`;
+    const pend = s.bookings.filter((b) => b.status === 'pendiente');
+    const pendPts = pend.reduce((a, b) => a + b.pts, 0);
+    const pp = $('#pending-pts')!;
+    pp.classList.toggle('hidden', !pend.length);
+    pp.textContent = pend.length ? `+${fmtPts(pendPts)} pts por acreditar en recepción (${pend.length} ${pend.length === 1 ? 'reserva pendiente' : 'reservas pendientes'})` : '';
     const st = weeklyStreak(s);
     $('#streak')!.textContent = st ? `Racha: ${st} ${st === 1 ? 'semana seguida' : 'semanas seguidas'}` : 'Racha: juega esta semana';
     $('#open-matches')!.innerHTML = openMatchList(s).map((m) => `<li class="rounded-xl border border-line bg-white p-3">
