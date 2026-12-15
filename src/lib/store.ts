@@ -1,7 +1,7 @@
 import {
   BALLS_PER_BONUS, BASE, CANCEL_LIMIT_HOURS, COMMISSION, DEFAULT_RULES, LEVELS, MAX_BALLS_PER_DAY,
   RECURRENCE_TARGET, REWARDS, VOUCHER_DAYS, baseBusy, clp, courtName, dateKey, fmtDateShort, monthKey,
-  parseDate, slotKey, slotsFor, isWeekend, TARIFF, platformModel, signPayload, verifyPayload, cleanField,
+  parseDate, slotKey, slotsFor, isWeekend, TARIFF, platformModel, type FinanceParams, signPayload, verifyPayload, cleanField,
   type Reward, type Rules, type Sport, type Tier,
 } from './rules';
 
@@ -745,25 +745,29 @@ export function setAdminRole(on: boolean) { if (on) setCookie('ec_platform', '1'
 export const isAdminSession = () => getCookie('ec_platform') === '1';
 
 /** Reporte financiero de la startup: refleja exactamente la simulación activa en pantalla. */
-export function adminCsv(reservas: number, clubes: number): string {
-  const m = platformModel(reservas, clubes);
+export function adminCsv(reservas: number, clubes: number, params: FinanceParams, fase: string): string {
+  const m = platformModel(reservas, clubes, params);
   const q = (v: string | number) => `"${String(v).replace(/"/g, '""')}"`;
   const rows: (string | number)[][] = [
     ['Reporte financiero — Entre Canchas'], ['Generado', new Date().toLocaleString('es-CL')], [],
     ['Parámetros de la simulación', 'Valor'],
+    ['Etapa comercial', fase],
     ['Reservas mensuales', m.reservas],
     ['Clubes', m.clubes],
-    ['Ticket promedio mixto por reserva (CLP)', m.ticket], [],
+    ['Ticket promedio mixto por reserva (CLP)', m.ticket],
+    ['Comisión por reserva (%)', String(+(m.comisionRate * 100).toFixed(2)).replace('.', ',')],
+    ['Suscripción SaaS mensual por club (CLP)', m.saasClub], [],
     ['Concepto', 'Valor'],
     ['Inversión inicial (CLP)', BASE.investment],
     ['Facturación bruta de reservas (CLP)', m.facturacionBruta],
-    [`Comisión ${Math.round(COMMISSION * 100)} % (CLP)`, m.comision],
+    [`Comisión ${String(+(m.comisionRate * 100).toFixed(2)).replace('.', ',')} % (CLP)`, m.comision],
     [`Suscripción SaaS (${m.clubes} ${m.clubes === 1 ? 'club' : 'clubes'}) (CLP)`, m.saas],
+    ['Auspicios e ingresos complementarios (CLP)', m.auspicios],
     ['Ingreso mensual plataforma (CLP)', m.ingresoPlataforma],
     ['Costo mensual de operación (CLP)', m.costoMensual],
     ['Resultado mensual (CLP)', m.resultadoMensual],
     ['Margen de plataforma (%)', m.margenPlataforma.replace('.', ',')],
-    ['Punto de equilibrio documentado (reservas/mes por club)', m.equilibrioPorClub],
+    ['Punto de equilibrio (reservas/mes por club)', Number.isFinite(m.equilibrioPorClub) ? m.equilibrioPorClub : 'Sin equilibrio'],
     ['Recuperación de inversión', m.paybackMeses.replace('.', ',')],
   ];
   return '\ufeff' + rows.map((r) => r.map(q).join(',')).join('\n');

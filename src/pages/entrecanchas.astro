@@ -53,16 +53,60 @@ import { icon } from '../lib/icons';
   import { isAdminSession, setAdminRole, adminCsv } from '../lib/store';
   import { $, boot, downloadFile, esc, toast, openSheet } from '../lib/ui';
   import { icon } from '../lib/icons';
-  import { BASE, COMMISSION, clp, dateKey, platformModel } from '../lib/rules';
+  import { BASE, DEFAULT_FINANCE, FASES, clp, dateKey, platformModel, type Fase, type FinanceParams } from '../lib/rules';
 
-  // Escenarios del documento PEP801. El ticket mixto ($22.000) y el equilibrio (80 reservas/club) son constantes.
+  // Escenarios del documento PEP801: Fase 1 con ticket y costos base.
   const ESCENARIOS = [
     { n: '1. Punto de Equilibrio (80 res.)', reservas: 80, clubes: 1 },
     { n: '2. Piloto Los Domos (140 res.)', reservas: 140, clubes: 1 },
     { n: '3. Escalamiento 3 Clubes (360 res.)', reservas: 360, clubes: 3 },
   ] as const;
   const MIN_RES = 40, MAX_RES_CLUB = 250;
-  let reservas = 140, clubes = 1, built = false;
+  const MAX_CLUBES = 50;
+  // Presets de validación del informe final (reservas = totales del mes).
+  const PRESETS = [
+    { n: 'Equilibrio Piloto (Mes 3)', fase: 1, clubes: 1, reservas: 80, ticket: 22000, auspicios: 0, costoMensual: 185000 },
+    { n: 'Payback Inversión (Mes 8-9)', fase: 1, clubes: 4, reservas: 600, ticket: 22000, auspicios: 0, costoMensual: 350000 },
+    { n: 'Escala Año 2 (15 Clubes)', fase: 2, clubes: 15, reservas: 2550, ticket: 22000, auspicios: 250000, costoMensual: 1450000 },
+  ] as const;
+  let reservas = 140, clubes = 1, fase: Fase = 1, built = false;
+  let params: FinanceParams = { ...DEFAULT_FINANCE };
+
+  /** Cambia de etapa: ajusta comisión, SaaS y auspicios; ticket y costos se conservan. */
+  function setFase(f: Fase) {
+    const { comision, saasClub, auspicios } = FASES[f];
+    fase = f;
+    params = { ...params, comisionRate: comision, saasClub, auspicios };
+  }
+  const pctTxt = (rate: number) => String(+(rate * 100).toFixed(2)).replace('.', ',');
+  const signed = (n: number) => (n > 0 ? '+' : n < 0 ? '−' : '') + clp(Math.abs(n));
+  const eqTxt = (n: number) => (Number.isFinite(n) ? String(n) : '—');
+
+  // Controles numéricos editables (la comisión se edita en %, el modelo usa fracción).
+  const CAMPOS = [
+    { id: 'comision', label: 'Comisión (%)', step: 0.5, max: 100 },
+    { id: 'saas', label: 'SaaS mensual por club ($)', step: 5000, max: 10000000 },
+    { id: 'auspicios', label: 'Auspicios mensuales ($)', step: 10000, max: 100000000 },
+    { id: 'ticket', label: 'Ticket por reserva ($)', step: 1000, max: 1000000 },
+    { id: 'costo', label: 'Costos fijos mensuales ($)', step: 5000, max: 100000000 },
+    { id: 'clubes', label: 'Clubes', step: 1, max: MAX_CLUBES },
+  ] as const;
+  type Campo = (typeof CAMPOS)[number]['id'];
+  const valorCampo = (id: Campo): number => ({
+    comision: +(params.comisionRate * 100).toFixed(2), saas: params.saasClub, auspicios: params.auspicios,
+    ticket: params.ticket, costo: params.costoMensual, clubes,
+  })[id];
+  function setCampo(id: Campo, v: number) {
+    if (id === 'clubes') {
+      // Mantiene las reservas por club al sumar o quitar recintos.
+      const n = Math.min(MAX_CLUBES, Math.max(1, Math.round(v)));
+      reservas = Math.max(MIN_RES, Math.round((reservas / clubes) * n));
+      clubes = n;
+      return;
+    }
+    const key = ({ comision: 'comisionRate', saas: 'saasClub', auspicios: 'auspicios', ticket: 'ticket', costo: 'costoMensual' } as const)[id];
+    params = { ...params, [key]: id === 'comision' ? v / 100 : v };
+  }
 
   const clpK = (n: number) => '$' + Math.round(n / 1000) + ' mil';
 
@@ -72,50 +116,56 @@ import { icon } from '../lib/icons';
     return `<div class="rounded-xl bg-navy-deep p-3"><p class="text-xs text-mist/80">${esc(label)}</p><p class="mt-0.5 text-xl font-extrabold text-sun tnum">${value}</p><p class="mt-0.5 text-[11px] font-semibold ${c}">${note}</p></div>`;
   }
 
-  /** Economía de UN club (documentada): ingreso = SaaS + 8 % × ticket × reservas. Cruce con el costo fijo en 80 reservas. */
+  /** Economía de UN club: ingreso = SaaS + auspicios prorrateados + comisión, frente a su parte del costo fijo. */
   function breakEvenChart(m: ReturnType<typeof platformModel>) {
-    const W = 340, H = 205, pl = 48, pr = 12, top = 18, pb = 34, xMax = MAX_RES_CLUB, yMax = 560000;
+    const W = 340, H = 205, pl = 52, pr = 12, top = 18, pb = 34;
+    const eq = m.equilibrioPorClub, perClub = m.reservasPorClub, hayEq = Number.isFinite(eq);
+    const xMax = Math.max(MAX_RES_CLUB, Math.ceil(Math.max(perClub, hayEq ? eq * 1.2 : 0) / 50) * 50);
+    const costo = m.costoMensual / m.clubes;
+    const rev = (n: number) => m.saasClub + m.auspicios / m.clubes + n * m.ticket * m.comisionRate;
+    const tope = Math.max(rev(xMax), costo, 1) * 1.08;
+    const mag = 10 ** Math.floor(Math.log10(tope / 5));
+    const step = [1, 1.2, 1.5, 2, 2.5, 3, 4, 5, 6, 8, 10].map((f) => f * mag).find((v) => v * 5 >= tope)!;
+    const yMax = step * 5;
     const x = (v: number) => pl + (W - pl - pr) * (Math.min(v, xMax) / xMax);
     const y = (v: number) => top + (H - top - pb) * (1 - Math.min(v, yMax) / yMax);
-    const rev = (n: number) => BASE.subscription + n * m.ticket * COMMISSION;
-    const eq = m.equilibrioPorClub;
     const pts = `${x(0)},${y(rev(0))} ${x(xMax)},${y(rev(xMax))}`;
     const halo = 'paint-order="stroke" stroke="#F5FBF9" stroke-width="3"';
-    const perClub = m.reservasPorClub;
-    const incomePerClub = m.ingresoPlataforma / m.clubes;
-    const yt = [0, 100000, 200000, 300000, 400000, 500000].map((v) => `<line x1="${pl}" x2="${W - pr}" y1="${y(v)}" y2="${y(v)}" stroke="#1A2B56" stroke-opacity=".15"/><text x="${pl - 5}" y="${y(v) + 3}" text-anchor="end" font-size="10" fill="#1A2B56">${v ? clpK(v) : '$0'}</text>`).join('');
-    const xt = [0, 50, 100, 150, 200, 250].map((v) => `<text x="${x(v)}" y="${H - pb + 14}" text-anchor="middle" font-size="10" fill="#1A2B56">${v}</text>`).join('');
-    return `<svg viewBox="0 0 ${W} ${H}" class="w-full" role="img" aria-label="Ingreso mensual por club frente al costo de ${clp(m.costoMensual)}: se cruzan en ${eq} reservas al mes. Meta del piloto: 140. Hoy: ${perClub.toLocaleString('es-CL', { maximumFractionDigits: 1 })} por club.">
+    const yt = [0, 1, 2, 3, 4, 5].map((i) => i * step).map((v) => `<line x1="${pl}" x2="${W - pr}" y1="${y(v)}" y2="${y(v)}" stroke="#1A2B56" stroke-opacity=".15"/><text x="${pl - 5}" y="${y(v) + 3}" text-anchor="end" font-size="10" fill="#1A2B56">${v ? clpK(v) : '$0'}</text>`).join('');
+    const xt = [0, 1, 2, 3, 4, 5].map((i) => (i * xMax) / 5).map((v) => `<text x="${x(v)}" y="${H - pb + 14}" text-anchor="middle" font-size="10" fill="#1A2B56">${v}</text>`).join('');
+    const izq = eq < xMax * 0.45; // etiqueta a la derecha de la línea si está muy a la izquierda
+    const marcaEq = hayEq ? `<line x1="${x(eq)}" x2="${x(eq)}" y1="${top}" y2="${y(0)}" stroke="#2E7D32" stroke-width="1.5" stroke-dasharray="3 3"/>
+      <circle cx="${x(eq)}" cy="${y(rev(eq))}" r="4" fill="#2E7D32"/>
+      <text x="${x(eq) + (izq ? 5 : -5)}" y="${top + 8}" text-anchor="${izq ? 'start' : 'end'}" font-size="10.5" font-weight="800" fill="#2E7D32" ${halo}>Equilibrio: ${eq} reservas</text>` : '';
+    const meta = fase === 1 ? `<line x1="${x(140)}" x2="${x(140)}" y1="${top}" y2="${y(0)}" stroke="#1A2B56" stroke-width="1.5" stroke-dasharray="1 3"/>
+      <text x="${x(140) + 5}" y="${top + (izq ? 22 : 8)}" text-anchor="start" font-size="10.5" font-weight="800" fill="#1A2B56" ${halo}>Meta piloto: 140</text>` : '';
+    return `<svg viewBox="0 0 ${W} ${H}" class="w-full" role="img" aria-label="Ingreso mensual por club frente a un costo por club de ${clp(costo)}. ${hayEq ? `Equilibrio en ${eq} reservas al mes.` : 'Sin punto de equilibrio.'} Hoy: ${perClub.toLocaleString('es-CL', { maximumFractionDigits: 1 })} por club.">
       ${yt}${xt}
       <polygon points="${x(0)},${y(0)} ${pts} ${x(xMax)},${y(0)}" fill="#F3CD74" fill-opacity=".35"/>
-      <line x1="${pl}" x2="${W - pr}" y1="${y(m.costoMensual)}" y2="${y(m.costoMensual)}" stroke="#1A2B56" stroke-width="1.8" stroke-dasharray="5 4"/>
-      <text x="${W - pr}" y="${y(m.costoMensual) + 13}" text-anchor="end" font-size="10" font-weight="700" fill="#1A2B56">Costo ${clpK(m.costoMensual)}</text>
+      <line x1="${pl}" x2="${W - pr}" y1="${y(costo)}" y2="${y(costo)}" stroke="#1A2B56" stroke-width="1.8" stroke-dasharray="5 4"/>
+      <text x="${W - pr}" y="${y(costo) + 13}" text-anchor="end" font-size="10" font-weight="700" fill="#1A2B56">Costo${m.clubes > 1 ? ' por club' : ''} ${clpK(costo)}</text>
       <polyline points="${pts}" fill="none" stroke="#2E7D32" stroke-width="3" stroke-linecap="round"/>
-      <line x1="${x(eq)}" x2="${x(eq)}" y1="${top}" y2="${y(0)}" stroke="#2E7D32" stroke-width="1.5" stroke-dasharray="3 3"/>
-      <circle cx="${x(eq)}" cy="${y(m.costoMensual)}" r="4" fill="#2E7D32"/>
-      <text x="${x(eq) - 5}" y="${top + 8}" text-anchor="end" font-size="10.5" font-weight="800" fill="#2E7D32">Equilibrio: ${eq} reservas</text>
-      <line x1="${x(140)}" x2="${x(140)}" y1="${top}" y2="${y(0)}" stroke="#1A2B56" stroke-width="1.5" stroke-dasharray="1 3"/>
-      <text x="${x(140) + 5}" y="${top + 8}" text-anchor="start" font-size="10.5" font-weight="800" fill="#1A2B56">Meta piloto: 140</text>
-      <circle cx="${x(perClub)}" cy="${y(incomePerClub)}" r="5.5" fill="#F3CD74" stroke="#1A2B56" stroke-width="2"/>
-      <text x="${x(perClub)}" y="${y(incomePerClub) - 10}" text-anchor="${perClub > xMax - 40 ? 'end' : 'middle'}" font-size="10.5" font-weight="800" fill="#1A2B56" ${halo}>hoy: ${Math.round(perClub)}</text>
+      ${marcaEq}${meta}
+      <circle cx="${x(perClub)}" cy="${y(rev(perClub))}" r="5.5" fill="#F3CD74" stroke="#1A2B56" stroke-width="2"/>
+      <text x="${x(perClub)}" y="${y(rev(perClub)) - 10}" text-anchor="${perClub > xMax * 0.84 ? 'end' : 'middle'}" font-size="10.5" font-weight="800" fill="#1A2B56" ${halo}>hoy: ${Math.round(perClub)}</text>
       <text x="${W / 2 + 20}" y="${H - 4}" text-anchor="middle" font-size="10" fill="#1A2B56">Reservas por mes por club (ticket ${clp(m.ticket)})</text></svg>`;
   }
 
   function kpiHtml(m: ReturnType<typeof platformModel>) {
     const margen = Number(m.margenPlataforma);
     return `${kpiCard('Inversión inicial', clp(BASE.investment), 'Capital del piloto', null)}
-      ${kpiCard('Ingreso mensual plataforma', clp(m.ingresoPlataforma), `Comisión ${Math.round(COMMISSION * 100)} % ${clp(m.comision)} + SaaS ${clp(m.saas)}`, m.ingresoPlataforma >= m.costoMensual ? 'ok' : 'warn')}
+      ${kpiCard('Ingreso mensual plataforma', clp(m.ingresoPlataforma), `Comisión ${pctTxt(m.comisionRate)} % ${clp(m.comision)} + SaaS ${clp(m.saas)}${m.auspicios ? ` + auspicios ${clp(m.auspicios)}` : ''}`, m.ingresoPlataforma >= m.costoMensual ? 'ok' : 'warn')}
       ${kpiCard('Costo mensual', clp(m.costoMensual), 'Operación de la plataforma', null)}
-      ${kpiCard('Margen de plataforma', `${m.margenPlataforma.replace('.', ',')} %`, `Resultado ${m.resultadoMensual >= 0 ? '' : '−'}${clp(Math.abs(m.resultadoMensual))}/mes`, margen >= 0 ? 'ok' : 'bad')}
-      ${kpiCard('Reservas del mes', String(m.reservas), `Equilibrio en ${m.equilibrioPorClub}${m.clubes > 1 ? ' por club' : ''} · Meta piloto 140`, m.reservasPorClub >= m.equilibrioPorClub ? 'ok' : 'warn')}
+      ${kpiCard('Margen de plataforma', `${m.margenPlataforma.replace('.', ',')} %`, `Resultado ${signed(m.resultadoMensual)}/mes`, margen >= 0 ? 'ok' : 'bad')}
+      ${kpiCard('Reservas del mes', String(m.reservas), `Equilibrio en ${eqTxt(m.equilibrioPorClub)}${m.clubes > 1 ? ' por club' : ''}${fase === 1 ? ' · Meta piloto 140' : ''}`, m.resultadoMensual >= 0 ? 'ok' : 'warn')}
       ${kpiCard('Recuperación de inversión', m.paybackMeses.replace('.', ','), m.resultadoMensual > 0 ? `Con ${clp(m.resultadoMensual)} de resultado mensual` : 'Hay que superar el equilibrio', m.resultadoMensual > 0 ? 'ok' : 'warn')}`;
   }
 
   function resultsHtml(m: ReturnType<typeof platformModel>) {
     const row = (l: string, v: string, strong = false) => `<div class="flex justify-between gap-3 ${strong ? 'border-t border-line pt-2 font-extrabold' : ''}"><dt>${l}</dt><dd class="tnum ${strong ? 'text-base' : 'font-bold'}">${v}</dd></div>`;
-    const reached = m.reservasPorClub >= m.equilibrioPorClub;
-    return `<dl class="space-y-1.5 text-sm">${row('Facturación bruta de reservas del club', clp(m.facturacionBruta))}${row(`Comisión Entre Canchas (${Math.round(COMMISSION * 100)} %)`, clp(m.comision))}${row(`Suscripción SaaS (${m.clubes} ${m.clubes === 1 ? 'club' : 'clubes'})`, clp(m.saas))}${row('Ingreso de la plataforma', clp(m.ingresoPlataforma))}${row('Costo mensual de operación', '−' + clp(m.costoMensual))}${row('Resultado mensual', (m.resultadoMensual >= 0 ? '' : '−') + clp(Math.abs(m.resultadoMensual)), true)}${row('Recuperación de la inversión', m.paybackMeses.replace('.', ','))}</dl>
-      <p class="mt-3 flex items-center gap-2 rounded-lg px-3 py-2 text-sm font-bold ${reached ? 'bg-pitch text-mist' : 'bg-sun/40 text-navy'}" role="status">${icon(reached ? 'checkCircle' : 'info', 'size-4')} ${reached ? `Punto de equilibrio superado (+${clp(m.resultadoMensual)}/mes)` : `Faltan ${Math.ceil(m.equilibrioTotal - m.reservas)} reservas/mes para el equilibrio (${m.equilibrioPorClub} reservas por club a ${clp(m.ticket)})`}</p>`;
+    const reached = m.resultadoMensual >= 0;
+    return `<dl class="space-y-1.5 text-sm">${row('Facturación bruta de reservas del club', clp(m.facturacionBruta))}${row(`Comisión Entre Canchas (${pctTxt(m.comisionRate)} %)`, clp(m.comision))}${row(`Suscripción SaaS (${m.clubes} ${m.clubes === 1 ? 'club' : 'clubes'})`, clp(m.saas))}${row('Auspicios e ingresos complementarios', clp(m.auspicios))}${row('Ingreso de la plataforma', clp(m.ingresoPlataforma))}${row('Costo mensual de operación', '−' + clp(m.costoMensual))}${row('Resultado neto mensual', signed(m.resultadoMensual), true)}${row('Recuperación de la inversión', m.paybackMeses.replace('.', ','))}</dl>
+      <p class="mt-3 flex items-center gap-2 rounded-lg px-3 py-2 text-sm font-bold ${reached ? 'bg-pitch text-mist' : 'bg-sun/40 text-navy'}" role="status">${icon(reached ? 'checkCircle' : 'info', 'size-4')} ${reached ? `Punto de equilibrio superado (${signed(m.resultadoMensual)}/mes)` : Number.isFinite(m.equilibrioTotal) ? `Faltan ${m.equilibrioTotal - m.reservas} reservas/mes para el equilibrio (${m.equilibrioPorClub} reservas por club a ${clp(m.ticket)})` : 'Sin punto de equilibrio: cada reserva no aporta comisión'}</p>`;
   }
 
   function build() {
@@ -125,9 +175,12 @@ import { icon } from '../lib/icons';
         <p class="text-xs text-mist/80">Se recalculan en vivo con el simulador. Cifras de la startup: no se muestran al club.</p>
         <div id="kpi-grid" class="mt-3 grid grid-cols-2 gap-2.5 lg:grid-cols-3"></div>
       </section>
-      <section class="card space-y-4 lg:col-span-2" aria-labelledby="sim-h"><h2 id="sim-h" class="text-sm font-extrabold">Simulador de rentabilidad SaaS + ${Math.round(COMMISSION * 100)} %</h2>
+      <section class="card space-y-4 lg:col-span-2" aria-labelledby="sim-h"><h2 id="sim-h" class="text-sm font-extrabold">Simulador de rentabilidad SaaS + comisión</h2>
+        <div><p class="label">Etapa Comercial</p><div class="grid gap-2 sm:grid-cols-2" role="group" aria-label="Etapa comercial">${([1, 2] as const).map((f) => `<button type="button" class="chip min-h-11 justify-center" data-fase="${f}">${FASES[f].nombre}</button>`).join('')}</div></div>
+        <div class="no-print"><p class="label">Presets de validación</p><div class="grid gap-2 sm:grid-cols-3" role="group" aria-label="Presets de validación">${PRESETS.map((e, i) => `<button type="button" class="chip min-h-11 justify-center text-center" data-preset="${i}">${e.n}</button>`).join('')}</div></div>
         <div><p class="label">Escenario del Documento</p><div class="grid gap-2" role="group" aria-label="Escenario del documento">${ESCENARIOS.map((e, i) => `<button type="button" class="chip min-h-11 justify-center" data-esc="${i}">${e.n}</button>`).join('')}</div></div>
-        <p class="rounded-xl bg-shell px-3 py-2 text-xs font-semibold">Ticket promedio mixto: ${clp(BASE.avgTariff)} por reserva (punta $24.000 y valle $18.000 en la app). Inversión inicial ${clp(BASE.investment)}. Equilibrio documentado: ${BASE.breakEvenBookings} reservas/mes por club.</p>
+        <div class="grid grid-cols-2 items-end gap-2.5 lg:grid-cols-3">${CAMPOS.map((c) => `<div><label for="sim-${c.id}" class="label !text-xs">${c.label}</label><input id="sim-${c.id}" data-campo="${c.id}" class="field tnum" type="number" inputmode="decimal" min="${c.id === 'clubes' ? 1 : 0}" max="${c.max}" step="${c.id === 'comision' ? 'any' : 1}" /></div>`).join('')}</div>
+        <p class="rounded-xl bg-shell px-3 py-2 text-xs font-semibold">Ticket promedio mixto de referencia: ${clp(BASE.avgTariff)} por reserva (punta $24.000 y valle $18.000 en la app). Inversión inicial ${clp(BASE.investment)}. Equilibrio del piloto: ${BASE.breakEvenBookings} reservas/mes con 1 club.</p>
         <div><label for="sim-n" class="label flex justify-between"><span>Reservas mensuales <span id="sim-clubs" class="font-semibold muted"></span></span><strong id="sim-n-v" class="tnum"></strong></label>
           <input id="sim-n" type="range" min="${MIN_RES}" max="${MAX_RES_CLUB}" step="1" class="w-full accent-pitch" /></div>
         <div id="sim-out"></div>
@@ -136,7 +189,7 @@ import { icon } from '../lib/icons';
         <h2 id="be-h" class="text-sm font-extrabold">Punto de equilibrio de la plataforma</h2>
         <p id="be-text" class="mt-1 text-sm muted tnum"></p>
         <div class="mt-2 h-2.5 overflow-hidden rounded-full bg-shell" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-label="Avance al punto de equilibrio"><div id="be-bar" class="h-full rounded-full bg-pitch transition-[width] duration-200"></div></div>
-        <p class="mt-2 text-xs muted">Comisión de ${Math.round(COMMISSION * 100)} % por reserva más ${clp(BASE.subscription)} de suscripción mensual por club.</p>
+        <p id="be-note" class="mt-2 text-xs muted"></p>
       </section>
       <section class="card" aria-labelledby="be2-h"><h2 id="be2-h" class="text-sm font-extrabold">Curva de punto de equilibrio</h2>
         <p id="be2-sub" class="mb-2 text-xs muted"></p><div id="be-chart"></div></section>
@@ -144,27 +197,46 @@ import { icon } from '../lib/icons';
     built = true;
   }
 
-  /** Única función que repinta: todo sale de platformModel(reservas, tarifa). */
+  /** Única función que repinta: todo sale de platformModel(reservas, clubes, params). */
   function update() {
-    const m = platformModel(reservas, clubes);
+    const m = platformModel(reservas, clubes, params);
     $('#kpi-grid')!.innerHTML = kpiHtml(m);
     $('#sim-n-v')!.textContent = String(reservas);
     $('#sim-clubs')!.textContent = clubes > 1 ? `(${clubes} clubes)` : '(1 club)';
     const n = $<HTMLInputElement>('#sim-n')!;
-    n.max = String(MAX_RES_CLUB * clubes);
+    n.max = String(Math.max(MAX_RES_CLUB * clubes, reservas));
     if (Number(n.value) !== reservas) n.value = String(reservas);
     document.querySelectorAll<HTMLElement>('[data-esc]').forEach((b) => {
       const e = ESCENARIOS[Number(b.dataset.esc)];
-      b.setAttribute('aria-pressed', String(e.reservas === reservas && e.clubes === clubes));
+      b.setAttribute('aria-pressed', String(fase === 1 && sinCambios(1) && e.reservas === reservas && e.clubes === clubes));
+    });
+    document.querySelectorAll<HTMLElement>('[data-preset]').forEach((b) => {
+      const e = PRESETS[Number(b.dataset.preset)];
+      b.setAttribute('aria-pressed', String(fase === e.fase && sinCambios(e.fase, e.costoMensual, e.auspicios) && params.ticket === e.ticket && reservas === e.reservas && clubes === e.clubes));
+    });
+    document.querySelectorAll<HTMLElement>('[data-fase]').forEach((b) => b.setAttribute('aria-pressed', String(Number(b.dataset.fase) === fase)));
+    CAMPOS.forEach(({ id }) => {
+      const input = $<HTMLInputElement>(`#sim-${id}`)!;
+      // No pisa lo que se está escribiendo.
+      if (input !== document.activeElement && (input.value === '' || Number(input.value) !== valorCampo(id))) input.value = String(valorCampo(id));
     });
     $('#sim-out')!.innerHTML = resultsHtml(m);
-    const pctBar = Math.min(100, (m.reservasPorClub / m.equilibrioPorClub) * 100);
-    $('#be-text')!.textContent = `${m.reservas} de ${m.equilibrioTotal} reservas al mes para cubrir ${clp(m.costoMensual)} de costos${m.clubes > 1 ? ` (${m.equilibrioPorClub} por club)` : ''}`;
+    const pctBar = m.equilibrioTotal === 0 ? 100 : Math.min(100, (m.reservas / m.equilibrioTotal) * 100);
+    $('#be-text')!.textContent = m.equilibrioTotal === 0
+      ? `SaaS y auspicios ya cubren ${clp(m.costoMensual)} de costos`
+      : `${m.reservas} de ${eqTxt(m.equilibrioTotal)} reservas al mes para cubrir ${clp(m.costoMensual)} de costos${m.clubes > 1 ? ` (${eqTxt(m.equilibrioPorClub)} por club)` : ''}`;
+    $('#be-note')!.textContent = `Comisión de ${pctTxt(m.comisionRate)} % por reserva, ${clp(m.saasClub)} de suscripción mensual por club y ${clp(m.auspicios)} de auspicios.`;
     const bar = $('#be-bar')!;
     bar.style.width = `${pctBar}%`;
     bar.parentElement!.setAttribute('aria-valuenow', String(Math.round(pctBar)));
-    $('#be2-sub')!.textContent = `Ingreso mensual de un club (SaaS + ${Math.round(COMMISSION * 100)} % del ticket de ${clp(m.ticket)}) frente al costo fijo de ${clp(m.costoMensual)}. Equilibrio documentado: ${m.equilibrioPorClub} reservas; meta del piloto: 140.`;
+    $('#be2-sub')!.textContent = `Ingreso mensual de un club (SaaS${m.auspicios ? ' + auspicios prorrateados' : ''} + ${pctTxt(m.comisionRate)} % del ticket de ${clp(m.ticket)}) frente ${m.clubes > 1 ? 'a su parte del' : 'al'} costo fijo. Equilibrio: ${eqTxt(m.equilibrioPorClub)} reservas${fase === 1 ? '; meta del piloto: 140' : ''}.`;
     $('#be-chart')!.innerHTML = breakEvenChart(m);
+  }
+
+  /** ¿Los parámetros siguen siendo los de la etapa (con el costo y auspicios indicados)? */
+  function sinCambios(f: Fase, costo: number = BASE.monthlyCost, auspicios: number = FASES[f].auspicios) {
+    return params.comisionRate === FASES[f].comision && params.saasClub === FASES[f].saasClub && params.auspicios === auspicios
+      && params.costoMensual === costo && params.ticket === BASE.avgTariff;
   }
 
   function render() {
@@ -192,17 +264,36 @@ import { icon } from '../lib/icons';
   const panel = $('#panel')!;
   panel.addEventListener('input', (e) => {
     const el = e.target as HTMLInputElement;
-    if (el.id === 'sim-n') { reservas = Number(el.value); update(); }
+    if (el.id === 'sim-n') { reservas = Number(el.value); update(); return; }
+    const campo = el.dataset.campo as Campo | undefined;
+    const v = el.valueAsNumber;
+    if (!campo || !Number.isFinite(v) || v < (campo === 'clubes' ? 1 : 0)) return;
+    setCampo(campo, v);
+    update();
+  });
+  // Al salir del campo se repone el valor vigente (p. ej. si quedó vacío).
+  panel.addEventListener('focusout', (e) => {
+    const el = e.target as HTMLInputElement;
+    if (el.dataset.campo) el.value = String(valorCampo(el.dataset.campo as Campo));
   });
   panel.addEventListener('click', (e) => {
     const t = (e.target as HTMLElement).closest<HTMLElement>('[data-esc]');
-    if (t) { const sc = ESCENARIOS[Number(t.dataset.esc)]; reservas = sc.reservas; clubes = sc.clubes; update(); return; }
+    if (t) { const sc = ESCENARIOS[Number(t.dataset.esc)]; setFase(1); params = { ...DEFAULT_FINANCE }; reservas = sc.reservas; clubes = sc.clubes; update(); return; }
+    const f = (e.target as HTMLElement).closest<HTMLElement>('[data-fase]');
+    if (f) { setFase(Number(f.dataset.fase) as Fase); update(); return; }
+    const p = (e.target as HTMLElement).closest<HTMLElement>('[data-preset]');
+    if (p) {
+      const pr = PRESETS[Number(p.dataset.preset)];
+      setFase(pr.fase);
+      params = { ...params, ticket: pr.ticket, auspicios: pr.auspicios, costoMensual: pr.costoMensual };
+      reservas = pr.reservas; clubes = pr.clubes; update(); return;
+    }
     if (!(e.target as HTMLElement).closest('[data-action="export"]')) return;
-    openSheet('Exportar reporte financiero', `<p class="mb-3 text-sm muted">Se exporta la simulación activa: ${reservas} reservas/mes, ${clubes} ${clubes === 1 ? 'club' : 'clubes'}, ticket ${clp(BASE.avgTariff)}.</p><div class="grid gap-2.5"><button type="button" id="ex-csv" class="btn-navy">Descargar CSV</button><button type="button" id="ex-pdf" class="btn-ghost">Imprimir / Guardar PDF</button></div>`, (root, close) => {
-      root.querySelector('#ex-csv')!.addEventListener('click', () => { downloadFile(`reporte-financiero-entre-canchas-${dateKey(new Date())}.csv`, adminCsv(reservas, clubes)); close(); toast('Descargamos el reporte financiero.'); });
+    openSheet('Exportar reporte financiero', `<p class="mb-3 text-sm muted">Se exporta la simulación activa: ${reservas} reservas/mes, ${clubes} ${clubes === 1 ? 'club' : 'clubes'}, ticket ${clp(params.ticket)}, ${FASES[fase].nombre}.</p><div class="grid gap-2.5"><button type="button" id="ex-csv" class="btn-navy">Descargar CSV</button><button type="button" id="ex-pdf" class="btn-ghost">Imprimir / Guardar PDF</button></div>`, (root, close) => {
+      root.querySelector('#ex-csv')!.addEventListener('click', () => { downloadFile(`reporte-financiero-entre-canchas-${dateKey(new Date())}.csv`, adminCsv(reservas, clubes, params, FASES[fase].nombre)); close(); toast('Descargamos el reporte financiero.'); });
       root.querySelector('#ex-pdf')!.addEventListener('click', () => {
         close();
-        $('#print-date')!.textContent = `Emitido el ${new Date().toLocaleString('es-CL')} · Simulación: ${reservas} reservas/mes, ${clubes} ${clubes === 1 ? 'club' : 'clubes'}`;
+        $('#print-date')!.textContent = `Emitido el ${new Date().toLocaleString('es-CL')} · ${FASES[fase].nombre} · Simulación: ${reservas} reservas/mes, ${clubes} ${clubes === 1 ? 'club' : 'clubes'}`;
         setTimeout(() => window.print(), 120);
       });
     });

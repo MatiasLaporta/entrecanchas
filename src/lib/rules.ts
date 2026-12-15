@@ -182,26 +182,49 @@ export function verifyPayload(raw: string): string[] | null {
   return checksum(p.join('|')) === chk ? p.slice(1) : null;
 }
 
-// ---------- Modelo financiero de la plataforma (parámetros documentados PEP801) ----------
-// Inversión $1.050.000 · ticket mixto $22.000 · 80 reservas/mes ⇒ $1.760.000 brutos ⇒ $140.800 (8 %) + $45.000 SaaS = $185.800,
-// que cubre los costos fijos de $185.000. El equilibrio documentado es estructural: 80 reservas por club.
-export interface PlatformModel {
-  reservas: number; clubes: number; ticket: number; facturacionBruta: number; comision: number; saas: number; ingresoPlataforma: number;
-  costoMensual: number; resultadoMensual: number; margenPlataforma: string; equilibrioPorClub: number; equilibrioTotal: number;
+// ---------- Modelo financiero de la plataforma (informe final PEP801, dos fases) ----------
+// Inversión $1.050.000 · ticket mixto $22.000. Fase 1 con 80 reservas/mes: $1.760.000 brutos ⇒ $140.800 (8 %)
+// + $45.000 SaaS = $185.800, que cubre los costos fijos de $185.000.
+// Solo alimenta el panel /entrecanchas/: la comisión que ve el club sigue siendo COMMISSION.
+export type Fase = 1 | 2;
+export const FASES: Record<Fase, { nombre: string; comision: number; saasClub: number; auspicios: number }> = {
+  1: { nombre: 'Fase 1 · Piloto Año 1', comision: COMMISSION, saasClub: BASE.subscription, auspicios: 0 },
+  2: { nombre: 'Fase 2 · Escala Año 2', comision: 0.1, saasClub: 55000, auspicios: 250000 },
+};
+
+export interface FinanceParams {
+  comisionRate: number; // fracción: 0.08 = 8 %
+  saasClub: number;     // suscripción mensual por club
+  auspicios: number;    // ingresos complementarios mensuales
+  ticket: number;
+  costoMensual: number;
+}
+export const DEFAULT_FINANCE: FinanceParams = {
+  comisionRate: FASES[1].comision, saasClub: FASES[1].saasClub, auspicios: FASES[1].auspicios,
+  ticket: BASE.avgTariff, costoMensual: BASE.monthlyCost,
+};
+
+export interface PlatformModel extends FinanceParams {
+  reservas: number; clubes: number; facturacionBruta: number; comision: number; saas: number; ingresoPlataforma: number;
+  resultadoMensual: number; margenPlataforma: string; equilibrioPorClub: number; equilibrioTotal: number;
   reservasPorClub: number; paybackMeses: string;
 }
-export function platformModel(reservas: number, clubes = 1): PlatformModel {
-  const ticket = BASE.avgTariff;
+export function platformModel(reservas: number, clubes = 1, params: FinanceParams = DEFAULT_FINANCE): PlatformModel {
+  const { comisionRate, saasClub, auspicios, ticket, costoMensual } = params;
   const facturacionBruta = reservas * ticket;
-  const comision = Math.round(facturacionBruta * COMMISSION);
-  const saas = BASE.subscription * clubes;
-  const ingresoPlataforma = comision + saas;
-  const costoMensual = BASE.monthlyCost;
+  const comision = Math.round(facturacionBruta * comisionRate);
+  const saas = saasClub * clubes;
+  const ingresoPlataforma = comision + saas + auspicios;
   const resultadoMensual = ingresoPlataforma - costoMensual;
+  // Reservas necesarias para cubrir lo que no pagan SaaS y auspicios (Infinity si no hay cómo cubrirlo).
+  const porCubrir = Math.max(0, costoMensual - saas - auspicios);
+  const porReserva = ticket * comisionRate;
+  const equilibrioTotal = porCubrir === 0 ? 0 : porReserva > 0 ? Math.ceil(porCubrir / porReserva - 1e-9) : Infinity;
   return {
-    reservas, clubes, ticket, facturacionBruta, comision, saas, ingresoPlataforma, costoMensual, resultadoMensual,
-    margenPlataforma: ((resultadoMensual / ingresoPlataforma) * 100).toFixed(1),
-    equilibrioPorClub: BASE.breakEvenBookings, equilibrioTotal: BASE.breakEvenBookings * clubes,
+    comisionRate, saasClub, auspicios, ticket, costoMensual,
+    reservas, clubes, facturacionBruta, comision, saas, ingresoPlataforma, resultadoMensual,
+    margenPlataforma: (ingresoPlataforma > 0 ? (resultadoMensual / ingresoPlataforma) * 100 : 0).toFixed(1),
+    equilibrioTotal, equilibrioPorClub: Math.ceil(equilibrioTotal / clubes),
     reservasPorClub: reservas / clubes,
     paybackMeses: resultadoMensual <= 0 ? 'No recupera (bajo equilibrio)' : (BASE.investment / resultadoMensual).toFixed(1) + ' meses',
   };
